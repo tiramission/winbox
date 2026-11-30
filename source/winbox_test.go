@@ -168,3 +168,22 @@ func TestPinyinInitialsMatch(t *testing.T) {
 		t.Fatalf("pinyin full search got %v", got)
 	}
 }
+
+func TestLaunchAction(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{nil, actionNone},
+		{[]string{"--settings"}, actionSettings},
+		{[]string{"--quick"}, actionQuick},
+		{[]string{"--capture"}, actionCapture},
+		{[]string{"--unknown"}, actionNone},
+		{[]string{"C:\\\\WinBox.exe", "--quick"}, actionQuick},
+	}
+	for _, tc := range cases {
+		if got := launchAction(tc.args); got != tc.want {
+			t.Errorf("launchAction(%v) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}

@@ -135,3 +135,17 @@ func TestNativeHotkeyConflictPreservesOriginal(t *testing.T) {
 		t.Fatal(checkErr)
 	}
 }
+
+func TestNativeShellImage(t *testing.T) {
+	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" {
+		t.Skip("requires WINBOX_NATIVE_SMOKE=1 in a desktop session")
+	}
+	img := winapi.ShellImage(`shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App`)
+	if img == nil {
+		t.Skip("Windows returned no image for the calculator app")
+	}
+	if img.Bounds().Dx() < 16 || img.Bounds().Dy() < 16 {
+		t.Fatalf("icon too small: %v", img.Bounds())
+	}
+	t.Logf("UWP icon %v", img.Bounds())
+}

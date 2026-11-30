@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -20,7 +21,7 @@ import (
 //go:embed assets/tray.png
 var trayImage []byte
 
-const appVersion = "0.2.0"
+const appVersion = "0.2.1"
 
 type application struct {
 	preferences    config.Preferences
@@ -39,6 +40,10 @@ type application struct {
 }
 
 func main() {
+	mygo.App.SetName("WinBox")
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatal(err)
@@ -48,9 +53,17 @@ func main() {
 	if err != nil {
 		a.startupProblem = "无法读取设置：" + err.Error()
 	}
-	mygo.App.SetName("WinBox")
 	mygo.Use(native.New(updater.Options{}))
 	mygo.App.OnWindowAllClosed(func() {})
+	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		mygo.RunOnMain(func() {
+			action := launchAction(args)
+			if action == actionNone {
+				action = actionSettings
+			}
+			a.runAction(action)
+		})
+	})
 	var startupErr error
 	mygo.App.WhenReady(func() {
 		startupErr = a.start()
@@ -58,17 +71,9 @@ func main() {
 			mygo.App.Quit()
 			return
 		}
-		switch {
-		case hasFlag("--settings"):
-			a.showSettings()
-		case hasFlag("--quick"):
-			a.launcher.toggle()
-		case hasFlag("--capture"):
-			if err := a.screen.begin(); err != nil {
-				a.reportCaptureError(err)
-			}
-		}
-		if !a.preferences.Welcome && !hasFlag("--settings") && !hasFlag("--quick") && !hasFlag("--capture") {
+		action := launchAction(os.Args[1:])
+		a.runAction(action)
+		if action == actionNone && !a.preferences.Welcome {
 			a.showGuide()
 		}
 	})
@@ -85,15 +90,42 @@ func main() {
 	}
 }
 
-func hasFlag(name string) bool {
-	for _, arg := range os.Args[1:] {
-		if arg == name {
-			return true
+const (
+	actionNone     = ""
+	actionSettings = "settings"
+	actionQuick    = "quick"
+	actionCapture  = "capture"
+)
+
+// launchAction reads the flags a launch was given, in order of priority.
+func launchAction(args []string) string {
+	for _, arg := range args {
+		switch strings.ToLower(strings.TrimSpace(arg)) {
+		case "--quick":
+			return actionQuick
+		case "--settings":
+			return actionSettings
+		case "--capture":
+			return actionCapture
 		}
 	}
-	return false
+	return actionNone
 }
 
+func (a *application) runAction(action string) {
+	switch action {
+	case actionSettings:
+		a.showSettings()
+	case actionQuick:
+		a.launcher.show()
+	case actionCapture:
+		if a.screen.active == nil {
+			if err := a.screen.begin(); err != nil {
+				a.reportCaptureError(err)
+			}
+		}
+	}
+}
 func (a *application) start() error {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "快速运行", Click: func(*mygo.MenuItem, *mygo.Window) { a.launcher.toggle() }},

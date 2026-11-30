@@ -99,7 +99,12 @@ func MergeStartApps(entries []Target) []Target {
 // Prepare fills icons and pronunciation keys used for matching.
 func Prepare(entries []Target) []Target {
 	for i := range entries {
-		entries[i].Icon = winapi.ShellIcon(entries[i].Path)
+		if entries[i].Kind == KindUWP {
+			entries[i].Icon = winapi.ShellImage(entries[i].Path)
+		}
+		if entries[i].Icon == nil {
+			entries[i].Icon = winapi.ShellIcon(entries[i].Path)
+		}
 		entries[i].Pinyin, entries[i].Initials = pinyinKeys(entries[i].Name)
 	}
 	return entries

@@ -89,6 +89,15 @@ func (l *launcher) createWindow() {
 	winapi.TrimCaption(l.window.NativeHandle())
 }
 
+// show brings the search window forward, creating it when hidden.
+func (l *launcher) show() {
+	if l.window != nil && l.window.IsVisible() {
+		l.window.Focus()
+		return
+	}
+	l.toggle()
+}
+
 func (l *launcher) toggle() {
 	if l.window != nil && l.window.IsVisible() {
 		l.dismiss()
