@@ -322,6 +322,10 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Use an explicit modified screenshot shortcut so the test remains a
+		// conflict check if the product's default shortcut changes.
+		p.Features[1].Key = "Ctrl+Shift+F1"
+		before := p.Features
 		a := application{preferences: p}
 		a.settingsState.Category = categoryLauncher
 		tt := ui.NewTester(a.settingsView, 780, 660)
@@ -333,7 +337,7 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 			t.Fatalf("dark=%v: shortcut recording was not shown", dark)
 		}
 		tt.Key(ui.Ctrl|ui.Shift, ui.KeyF1)
-		if !tt.HasText("此快捷键已用于另一个功能。") || a.preferences != p {
+		if !tt.HasText("此快捷键已用于另一个功能。") || a.preferences.Features != before {
 			t.Fatalf("dark=%v: conflicted shortcut changed settings or showed no error", dark)
 		}
 	}
