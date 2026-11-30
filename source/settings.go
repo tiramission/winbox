@@ -41,7 +41,7 @@ func (a *application) showSettings() {
 
 func (a *application) settingsView(c *ui.Context) {
 	design.ApplyVibrant(c)
-	root := ui.Column(c).Fill()
+	root := ui.Row(c).Fill()
 	root.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind != ui.InputKeyDown || a.recording == 0 {
 			return
@@ -57,12 +57,13 @@ func (a *application) settingsView(c *ui.Context) {
 		a.recordShortcut(key)
 	})
 	root.Children(func() {
-		a.brandBar(c)
-		// The body takes what the brand bar leaves, not the whole window: a
-		// Fill() here is 100% of the window and pushes the last row of every
-		// page past the bottom edge, where no scroll can reach it.
-		ui.Column(c).Grow(1).Shrink(1).MinHeight(0).Children(func() {
-			a.settingsBody(c)
+		a.settingsSidebar(c)
+		// One hairline runs the height of the window between navigation and
+		// page. A bar laid across both columns is what made the old header
+		// look detached from the sidebar under it.
+		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(c.Theme().Border)
+		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+			a.settingsContent(c)
 		})
 	})
 	if a.toastMessage != "" {
@@ -72,36 +73,192 @@ func (a *application) settingsView(c *ui.Context) {
 	components.Toasts(c)
 }
 
-// settingsBody is the Onevra settings page: the sidebar, the search field
-// and the rows of the selected category.
-func (a *application) settingsBody(c *ui.Context) {
-	components.Settings(c, &a.settingsState, a.settingsCategories(c), components.SettingsOptions{
-		// The brand bar above names the window; this heading names the page
-		// inside it, so it stays short.
-		Title:             "设置",
-		SearchLabel:       "搜索设置",
-		SearchPlaceholder: "搜索设置",
-		CategoryLabel:     "设置分类",
-		ResultsTitle:      "搜索结果",
-		EmptyText:         "没有匹配的设置",
-	}).Fill()
+// settingsSidebarWidth is the navigation column: room for a category name and
+// its icon, while the page beside it keeps the larger share of the window.
+const settingsSidebarWidth = 216
+
+// settingsSidebar is the navigation column. The application mark lives here
+// rather than in a bar across the window, so the page beside it can start at
+// the top edge and the two columns stay distinct surfaces.
+func (a *application) settingsSidebar(c *ui.Context) {
+	t := c.Theme()
+	side := ui.Column(c).Width(settingsSidebarWidth).FillHeight().Shrink(0).Background(t.Text.Alpha(0.035))
+	side.Children(func() {
+		bar := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS)
+		bar.Padding(design.SpaceXL, design.SpaceL, design.SpaceM, design.SpaceL)
+		bar.Children(func() {
+			if icon := appIconBitmap(); icon != nil {
+				components.Image(c, icon).Size(20, 20).Radius(5)
+			}
+			components.Text(c, "WinBox").FontSize(design.FontBody).Bold().TextColor(t.Text)
+		})
+		bar.DragWindow()
+		ui.Column(c).FillWidth().Padding(0, design.SpaceM, design.SpaceS, design.SpaceM).Children(func() {
+			components.TextBox(c, &a.settingsState.Query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
+				Label("搜索设置").Placeholder("搜索设置").FillWidth().MinWidth(0)
+		})
+		ui.Column(c).FillWidth().Grow(1).Shrink(1).MinHeight(0).
+			Padding(0, design.SpaceS, design.SpaceM, design.SpaceS).Gap(2).Children(func() {
+			// A search spans every category, so none of them is the open page.
+			selected := ""
+			if strings.TrimSpace(a.settingsState.Query) == "" {
+				selected = a.settingsCategory(a.settingsCategories(c))
+			}
+			for _, category := range a.settingsCategories(c) {
+				item := components.SidebarItem(c, category.Title, category.Icon, category.ID == selected).Key(category.ID)
+				if item.Clicked() {
+					a.openCategory(category.ID)
+				}
+			}
+		})
+	})
 }
 
-// brandBar is the title row every WinBox window shares: the application mark,
-// the product name, and a close button. It drags the window.
-func (a *application) brandBar(c *ui.Context) {
-	t := c.Theme()
-	bar := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS)
-	bar.Padding(design.SpaceL, design.SpaceM, design.SpaceM, design.SpaceM)
-	bar.Children(func() {
-		if icon := appIconBitmap(); icon != nil {
-			components.Image(c, icon).Size(20, 20).Radius(5)
+// settingsCategory returns the selected category ID, falling back to the first
+// one when the saved state names a page this build does not have.
+func (a *application) settingsCategory(categories []components.SettingsCategory) string {
+	for _, category := range categories {
+		if category.ID == a.settingsState.Category {
+			return category.ID
 		}
-		components.Text(c, "WinBox").FontSize(design.FontBody).Bold().TextColor(t.Text)
+	}
+	if len(categories) > 0 {
+		return categories[0].ID
+	}
+	return ""
+}
+
+// settingsContent is the page beside the navigation: a title row with the
+// close button, a hairline under it, and the rows of the selected category or
+// the matches of the search in a scrolling body.
+func (a *application) settingsContent(c *ui.Context) {
+	t := c.Theme()
+	categories := a.settingsCategories(c)
+	query := strings.TrimSpace(a.settingsState.Query)
+	selected := a.settingsCategory(categories)
+	title := "搜索结果"
+	if query == "" {
+		for _, category := range categories {
+			if category.ID == selected {
+				title = category.Title
+			}
+		}
+	}
+	header := ui.Row(c).FillWidth().Shrink(0).Height(56).AlignItems(ui.Center).Gap(design.SpaceS)
+	header.Padding(0, design.SpaceL, 0, design.SpaceXL)
+	header.Children(func() {
+		components.Text(c, title).FontSize(design.FontTitle).Bold().TextColor(t.Text)
 		ui.Spacer(c)
-		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(func() { a.settings.Close() })
+		components.IconButton(c, lucide.X(), "关闭设置", components.IconButtonCompact).OnClick(func() { a.settings.Close() })
 	})
-	bar.DragWindow()
+	header.DragWindow()
+	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Border)
+	components.ScrollView(c, components.ScrollViewOptions{}).Grow(1).Shrink(1).MinHeight(0).Children(func() {
+		ui.Column(c).Key(query+"|"+selected).FillWidth().MinWidth(0).
+			Padding(design.SpaceXL, design.SpaceXL, design.SpaceXL, design.SpaceXL).Gap(design.SpaceXL).Children(func() {
+			if query != "" {
+				a.settingsResults(c, categories, query)
+				return
+			}
+			for _, category := range categories {
+				if category.ID == selected {
+					a.settingsGroups(c, category.Groups)
+				}
+			}
+		})
+	})
+}
+
+// settingsResults lists the matches of a search under the category each one
+// belongs to, so a hit away from the open page still says where it lives.
+func (a *application) settingsResults(c *ui.Context, categories []components.SettingsCategory, query string) {
+	results := components.SearchSettings(categories, query)
+	if len(results) == 0 {
+		design.StateBlock(c, lucide.SearchX, "没有匹配的设置", "换个关键词试试")
+		return
+	}
+	for i := 0; i < len(results); {
+		category := categories[results[i].Category]
+		end := i
+		for end < len(results) && results[end].Category == results[i].Category {
+			end++
+		}
+		a.settingsSection(c, category.Title, func() {
+			for j := i; j < end; {
+				group := category.Groups[results[j].Group]
+				groupEnd := j
+				for groupEnd < end && results[groupEnd].Group == results[j].Group {
+					groupEnd++
+				}
+				items := make([]components.SettingsItem, 0, groupEnd-j)
+				for k := j; k < groupEnd; k++ {
+					items = append(items, group.Items[results[k].Item])
+				}
+				a.settingsCard(c, group.Title, items)
+				j = groupEnd
+			}
+		})
+		i = end
+	}
+}
+
+// settingsGroups renders one category: a heading per group and its rows.
+func (a *application) settingsGroups(c *ui.Context, groups []components.SettingsGroup) {
+	for _, group := range groups {
+		a.settingsCard(c, group.Title, group.Items)
+	}
+}
+
+// settingsSection labels a run of cards, used to tell the categories of a
+// search result apart.
+func (a *application) settingsSection(c *ui.Context, title string, body func()) {
+	ui.Column(c).FillWidth().Gap(design.SpaceM).Children(func() {
+		components.Text(c, title).FontSize(design.FontBody).Bold().TextColor(c.Theme().Text)
+		body()
+	})
+}
+
+// settingsCard groups related rows on one surface: an optional heading, then
+// the rows with a hairline between each pair.
+func (a *application) settingsCard(c *ui.Context, title string, items []components.SettingsItem) {
+	if len(items) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Column(c).FillWidth().Gap(design.SpaceS).Children(func() {
+		if title != "" {
+			components.Text(c, title).FontSize(design.FontHint).Bold().TextColor(t.TextMuted).Padding(0, 2, 0, 2)
+		}
+		card := ui.Column(c).FillWidth().MinWidth(0).Radius(design.RadiusCard)
+		card.Background(t.Surface).BorderWidth(1).BorderColor(t.Border)
+		card.Shadow(0, 1, 3, 0, t.Text.Alpha(0.05))
+		card.Padding(0, design.SpaceL).Children(func() {
+			for i, item := range items {
+				if i > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.7))
+				}
+				a.settingsItem(c, item)
+			}
+		})
+	})
+}
+
+// settingsItem is one row: what the setting does on the left, its control on
+// the right.
+func (a *application) settingsItem(c *ui.Context, item components.SettingsItem) {
+	t := c.Theme()
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceL).
+		Padding(design.SpaceM, 0).Children(func() {
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+			components.Text(c, item.Title).FontSize(design.FontBody).TextColor(t.Text).Wrap()
+			if item.Description != "" {
+				components.Text(c, item.Description).FontSize(design.FontHint).TextColor(t.TextMuted).Wrap()
+			}
+		})
+		if item.Build != nil {
+			item.Build(c)
+		}
+	})
 }
 
 func (a *application) settingsCategories(c *ui.Context) []components.SettingsCategory {
@@ -114,16 +271,14 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			{ID: "shortcuts", Title: "快捷键", Items: []components.SettingsItem{
 				{ID: "shortcut-launcher", Title: "快速运行", Description: "唤起搜索窗口", Keywords: []string{"快捷键", "热键", "搜索"},
 					Build: func(c *ui.Context) {
-						ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-							ui.Spacer(c)
+						ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
 							design.Keycap(c, a.preferences.Features[0].Key)
 							components.Button(c, "修改", components.ButtonGhost).Label("修改快速运行快捷键").OnClick(func() { a.openCategory(categoryLauncher) })
 						})
 					}},
 				{ID: "shortcut-capture", Title: "截图贴图", Description: "框选屏幕", Keywords: []string{"快捷键", "热键", "截图"},
 					Build: func(c *ui.Context) {
-						ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-							ui.Spacer(c)
+						ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
 							design.Keycap(c, a.preferences.Features[1].Key)
 							components.Button(c, "修改", components.ButtonGhost).Label("修改截图快捷键").OnClick(func() { a.openCategory(categoryCapture) })
 						})
@@ -209,7 +364,9 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 						components.Button(c, "检查更新…", components.ButtonSecondary).OnClick(func() { a.checkUpdates(true) })
 					}},
 				{ID: "auto-update", Title: "自动检查更新", Description: lastCheckLabel(a.preferences.LastCheck), Keywords: []string{"更新", "自动", "版本"},
-					Build: func(c *ui.Context) { a.settingSwitch(c, a.preferences.AutoUpdate, "自动检查更新", a.updateAutoUpdate) }},
+					Build: func(c *ui.Context) {
+						a.settingSwitch(c, a.preferences.AutoUpdate, "自动检查更新", a.updateAutoUpdate)
+					}},
 			}},
 		}},
 	}
@@ -251,8 +408,7 @@ func (a *application) featureShortcut(c *ui.Context, index int) {
 	if a.recording == index+1 {
 		label = "按下组合键…"
 	}
-	ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-		ui.Spacer(c)
+	ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
 		components.Button(c, label, components.ButtonSecondary).Label("快捷键，点击后按下新组合").OnClick(func() { a.recording = index + 1 })
 		components.Button(c, "恢复默认", components.ButtonGhost).OnClick(func() { a.resetFeature(index) })
 	})
