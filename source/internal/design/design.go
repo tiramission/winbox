@@ -87,6 +87,19 @@ func Hint(c *ui.Context, key, label string) ui.Element {
 	})
 }
 
+// Tag is a small rounded label drawn from the theme directly, for a source
+// or category marker beside a row. It takes its colors from the live theme, so
+// it stays readable in both appearances.
+func Tag(c *ui.Context, text string) ui.Element {
+	t := c.Theme()
+	tag := ui.Box(c).Shrink(0).Padding(2, 6).Radius(RadiusKeycap).Center()
+	tag.Background(t.Surface).BorderWidth(1).BorderColor(t.Border)
+	tag.Children(func() {
+		components.Text(c, text).FontSize(FontHint).TextColor(t.TextMuted).SingleLine()
+	})
+	return tag
+}
+
 // StateBlock fills the space with an icon, a title and a hint.
 func StateBlock(c *ui.Context, icon func() *ui.SVG, title, hint string) ui.Element {
 	t := c.Theme()

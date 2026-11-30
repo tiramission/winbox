@@ -342,7 +342,7 @@ func detailFor(item target) string {
 		return "应用"
 	}
 	folder := filepath.Base(filepath.Dir(item.Path))
-	if strings.EqualFold(folder, item.Name) {
+	if folder == "" || folder == "." || folder == "\\" || strings.EqualFold(folder, item.Name) {
 		return "应用"
 	}
 	return "应用 · " + folder
@@ -408,8 +408,10 @@ func (l *launcher) view(c *ui.Context) {
 						components.Text(c, detailFor(item)).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 					})
 					ui.Spacer(c)
-					if i == l.selected || row.Hovered() {
-						components.Badge(c, kindLabel(item.Kind), components.BadgeOptions{Tone: components.BadgeNeutral})
+					// The detail line already names an application, so the tag
+					// only marks the kinds a user cannot tell apart by sight.
+					if (i == l.selected || row.Hovered()) && item.Kind != kindApp && item.Kind != kindUWP {
+						design.Tag(c, kindLabel(item.Kind))
 					}
 				})
 			}).Fill()
