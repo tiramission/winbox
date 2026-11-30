@@ -1,0 +1,34 @@
+# WinBox
+
+WinBox 是一款 Windows 11 x64 托盘应用，提供独立的快速运行和截图贴图。界面采用 MyGo 与 Onevra，默认跟随系统外观。
+
+## 使用
+
+- **快速运行**：按 Alt+Space 唤起。搜索开始菜单应用、UWP 应用（如计算器），或输入网址、本地绝对路径。支持词首缩写（`vsc`）和中文拼音首字母（`jsq` 找计算器）。方向键选择，Enter 打开，Esc 收起。
+- **截图贴图**：按 Ctrl+Shift+F1 框选。拖动时显示十字辅助线与实时尺寸，光标旁有放大镜；方向键移动 1 px，Shift+方向键调整尺寸。完成后可复制或贴图。
+- **贴图**：左键拖动，滚轮缩放，Alt+滚轮调透明度，双击还原原始大小，悬停右上角关闭，右键也可关闭。
+- **设置**：托盘图标或 `WinBox.exe --settings` 打开。分组管理开机启动、两个功能的启停与快捷键，并提供恢复默认。
+- **首次启动**会显示快捷键引导，之后不再出现。
+
+截图与贴图像素只保留在内存中，复制时写入系统剪贴板。桌面保护内容取决于 Windows 提供的访问范围；UWP 应用通过 `Get-StartApps` 索引，个别未登记的应用可能搜不到。
+
+## 构建
+
+在 PowerShell 中从仓库根目录运行：
+
+    Set-Location source
+    $env:CGO_ENABLED = '0'
+    $env:GOFLAGS = '-tags=mygo_nowebview'
+    go test ./...
+    go tool mygo vet .
+    go tool mygo build -platform windows/amd64
+
+构建产物位于 dist/windows-amd64，包括便携版 WinBox.exe 和安装程序。应用图标源在 source/assets/icon.png，托盘图标为 assets/tray.png，由 `go run tools/icon/main.go` 生成。
+
+## 结构
+
+- `source/main.go`：托盘、生命周期与启动参数（`--settings`、`--quick`、`--capture`）。
+- `source/launcher.go`、`capture.go`、`settings.go`、`guide.go`：三个界面与首次引导。
+- `source/internal/apps`：开始菜单与 UWP 索引、拼音与匹配排序。
+- `source/internal/winapi`：截屏、窗口圆角、图标提取与开机启动等 Win32 封装。
+- `source/internal/config`：设置类型、默认值与原子读写。
