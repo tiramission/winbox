@@ -258,7 +258,7 @@ func TestSettingsPagesRenderInBothThemes(t *testing.T) {
 }
 
 // TestSettingsContentFitsWindow guards the settings body against a Fill() that
-// sizes it to the whole window: the brand bar sits above it, so the content
+// sizes it to the whole window: the title row sits above it, so the content
 // would end past the bottom edge and its last row could never be scrolled to.
 func TestSettingsContentFitsWindow(t *testing.T) {
 	p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
@@ -287,6 +287,34 @@ func TestSettingsContentFitsWindow(t *testing.T) {
 		}
 	}
 }
+// TestSettingsSearchReturnsToCategory keeps the search page and the pages
+// beside it in step: a query lists matches across categories, and picking a
+// category from the navigation leaves the search for that category's page.
+func TestSettingsSearchReturnsToCategory(t *testing.T) {
+	p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := application{preferences: p}
+	a.settingsState.Category = categoryLauncher
+	a.settingsState.Query = "快捷键"
+	tt := ui.NewTester(a.settingsView, 780, 660)
+	tt.Frame()
+	if !tt.HasText("搜索结果") || !tt.HasText("截图贴图") {
+		t.Fatal("search did not list matches across categories")
+	}
+	if err := tt.Click("截图贴图"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settingsState.Query != "" || a.settingsState.Category != categoryCapture {
+		t.Fatalf("picking a category left query %q on %q", a.settingsState.Query, a.settingsState.Category)
+	}
+	if !tt.HasText("放大镜") {
+		t.Fatal("the chosen category's page is missing")
+	}
+}
+
 func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
