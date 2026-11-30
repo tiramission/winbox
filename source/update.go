@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
-	"github.com/oneo-me/onevra/source/theme"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -86,6 +85,7 @@ func (a *application) checkUpdates(manual bool) {
 			if manual || (a.update.phase == updateAvailable && found != nil && found.Version != a.preferences.SkippedVersion) {
 				a.showUpdateWindow()
 			}
+			a.resizeUpdateWindow()
 			if a.updateWindow != nil {
 				a.updateWindow.Invalidate()
 			}
@@ -128,6 +128,7 @@ func (a *application) installUpdate() {
 			default:
 				a.update.phase = updateReady
 			}
+			a.resizeUpdateWindow()
 			if a.updateWindow != nil {
 				a.updateWindow.Invalidate()
 			}
@@ -155,11 +156,10 @@ func (a *application) closeUpdateWindow() {
 
 func (a *application) showUpdateWindow() {
 	if a.updateWindow == nil {
-		const width, height = 560, 640
+		width, height := updateWindowSize(updateIdle)
 		a.updateWindow = mygo.NewWindow(mygo.WindowOptions{
 			Title: "WinBox 更新", Width: width, Height: height,
-			MinWidth: width, MinHeight: height, MaxWidth: width, MaxHeight: height,
-			Frameless: true, SkipTaskbar: true, Hidden: true,
+			Frameless: true, SkipTaskbar: true, Hidden: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
 			Content: ui.View(a.updateView),
 		})
 		a.updateWindow.OnClosed(func() { a.updateWindow = nil })
@@ -167,23 +167,18 @@ func (a *application) showUpdateWindow() {
 		winapi.TrimCaption(a.updateWindow.NativeHandle())
 		design.FadeIn(a.updateWindow)
 	}
+	a.resizeUpdateWindow()
 	a.updateWindow.Show()
 	a.updateWindow.Focus()
 	a.updateWindow.Invalidate()
 }
 
 func (a *application) updateView(c *ui.Context) {
-	theme.Apply(c)
+	design.ApplyVibrant(c)
 	c.OnShortcut(0, ui.KeyEscape, a.closeUpdateWindow)
 	root := ui.Column(c).Fill().Padding(design.SpaceL).Gap(design.SpaceM)
 	root.Children(func() {
-		header := ui.Row(c).FillWidth().Gap(design.SpaceM)
-		header.Children(func() {
-			components.Text(c, "软件更新").FontSize(design.FontCard).Bold()
-			ui.Spacer(c)
-			components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(a.closeUpdateWindow)
-		})
-		header.DragWindow()
+		design.WindowHeader(c, "软件更新", a.closeUpdateWindow)
 		switch a.update.phase {
 		case updateChecking:
 			design.StateBlock(c, lucide.RefreshCw, "正在检查更新…", "当前版本 "+appVersion)
@@ -234,7 +229,7 @@ func (a *application) updateDetails(c *ui.Context) {
 		components.Text(c, "当前 "+appVersion).FontSize(design.FontHint).TextColor(t.TextMuted)
 	})
 	components.Text(c, "发行说明").FontSize(design.FontBody).Bold()
-	components.ScrollView(c, components.ScrollViewOptions{}).Height(300).Children(func() {
+	components.ScrollView(c, components.ScrollViewOptions{}).Height(220).Children(func() {
 		markdown.View(c, a.update.notes, nil)
 	})
 }
@@ -292,4 +287,24 @@ func lastCheckLabel(unix int64) string {
 		return "尚未检查更新"
 	}
 	return "上次检查：" + time.Unix(unix, 0).Format("2006-01-02 15:04")
+}
+
+// updateWindowSize keeps each phase's window as small as its content.
+func updateWindowSize(phase updatePhase) (int, int) {
+	switch phase {
+	case updateAvailable:
+		return 520, 560
+	case updateDownloading:
+		return 460, 300
+	default:
+		return 420, 320
+	}
+}
+
+func (a *application) resizeUpdateWindow() {
+	if a.updateWindow == nil {
+		return
+	}
+	width, height := updateWindowSize(a.update.phase)
+	a.updateWindow.SetSize(width, height)
 }

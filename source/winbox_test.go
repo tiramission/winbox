@@ -71,6 +71,7 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 			t.Fatal(err)
 		}
 		a := application{preferences: p}
+		a.settingsCategory = 1
 		tt := ui.NewTester(a.settingsView, 500, 430)
 		tt.SetDark(dark)
 		if err := tt.Click("Alt+Space"); err != nil {

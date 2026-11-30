@@ -19,6 +19,8 @@ import (
 	"github.com/oneo-me/onevra/source/theme"
 
 	"github.com/tiramission/winbox/source/internal/config"
+	"github.com/tiramission/winbox/source/internal/design"
+	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
 //go:embed assets/tray.png
@@ -27,26 +29,28 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.3.0"
+const appVersion = "0.4.0"
 
 type application struct {
-	preferences    config.Preferences
-	path           string
-	runtimeKeys    [2]string
-	problems       [2]string
-	startupProblem string
-	recording      int
-	tray           *mygo.Tray
-	settings       *mygo.Window
-	guide          *mygo.Window
-	toastMessage   string
-	toastKind      string
-	launcher       launcher
-	screen         capture
-	update         updateState
-	pending        *mygo.Update
-	updateWindow   *mygo.Window
-	updateCancel   context.CancelFunc
+	preferences      config.Preferences
+	path             string
+	runtimeKeys      [2]string
+	problems         [2]string
+	startupProblem   string
+	recording        int
+	tray             *mygo.Tray
+	settings         *mygo.Window
+	settingsCategory int
+	settingsQuery    string
+	guide            *mygo.Window
+	toastMessage     string
+	toastKind        string
+	launcher         launcher
+	screen           capture
+	update           updateState
+	pending          *mygo.Update
+	updateWindow     *mygo.Window
+	updateCancel     context.CancelFunc
 }
 
 func main() {
@@ -199,10 +203,16 @@ func (a *application) register(i int, key string) error {
 }
 
 func (a *application) reportCaptureError(err error) {
-	mygo.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 160, Content: ui.View(func(c *ui.Context) {
+	var win *mygo.Window
+	win = mygo.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: ui.View(func(c *ui.Context) {
 		theme.Apply(c)
-		ui.Column(c).Fill().Padding(20).Children(func() { components.Text(c, "无法捕获桌面。"+err.Error()).Wrap() })
+		ui.Column(c).Fill().Padding(design.SpaceL).Gap(design.SpaceM).Children(func() {
+			design.WindowHeader(c, "截图失败", func() { win.Close() })
+			components.Text(c, "无法捕获桌面。"+err.Error()).FontSize(design.FontHint).Wrap()
+		})
 	})})
+	winapi.RoundWindow(win.NativeHandle())
+	winapi.TrimCaption(win.NativeHandle())
 }
 
 var appIconOnce sync.Once

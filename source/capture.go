@@ -64,7 +64,7 @@ func (c *capture) begin() error {
 	c.active = s
 	for i := range s.frames {
 		f := &s.frames[i]
-		f.window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 截图", Width: 200, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Content: ui.View(func(ctx *ui.Context) { c.overlay(ctx, s, f) })})
+		f.window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 截图", Width: 200, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, BackgroundColor: "#000000", Content: ui.View(func(ctx *ui.Context) { c.overlay(ctx, s, f) })})
 		f.window.OnClosed(func() {
 			if c.active == s {
 				c.closeSelection()
@@ -72,9 +72,10 @@ func (c *capture) begin() error {
 		})
 		winapi.HideSystemChrome(f.window.NativeHandle())
 		winapi.PlacePixels(f.window.NativeHandle(), f.bounds)
-		f.window.ShowInactive()
-		winapi.PlacePixels(f.window.NativeHandle(), f.bounds)
-		winapi.HideSystemChrome(f.window.NativeHandle())
+	}
+	for i := range s.frames {
+		s.frames[i].window.ShowInactive()
+		winapi.PlacePixels(s.frames[i].window.NativeHandle(), s.frames[i].bounds)
 	}
 	s.frames[active].window.Focus()
 	return nil
@@ -215,7 +216,7 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 func selectionBounds(a, b image.Point) image.Rectangle { return image.Rect(a.X, a.Y, b.X, b.Y) }
 
 func (c *capture) showActions(s *selection, at image.Point) {
-	const width, height = 238, 64
+	const width, height = 232, 58
 	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: width, Height: height, MinWidth: width, MinHeight: height, MaxWidth: width, MaxHeight: height, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Content: ui.View(func(ctx *ui.Context) {
 		theme.Apply(ctx)
 		ctx.OnShortcut(0, ui.KeyEscape, c.closeSelection)
@@ -228,14 +229,23 @@ func (c *capture) showActions(s *selection, at image.Point) {
 			ctx.OnShortcut(0, step.key, func() { c.nudge(s, step.dx, step.dy, false) })
 			ctx.OnShortcut(ui.Shift, step.key, func() { c.nudge(s, step.dx, step.dy, true) })
 		}
-		ui.Column(ctx).Fill().Padding(10).Gap(8).Children(func() {
-			ui.Row(ctx).Gap(8).Children(func() {
-				components.Button(ctx, "复制", components.ButtonSecondary).OnClick(func() { c.copy(s) })
-				components.Button(ctx, "贴图", components.ButtonPrimary).OnClick(func() { c.pin(s) })
-				components.Button(ctx, "取消", components.ButtonGhost).OnClick(c.closeSelection)
+		ui.Column(ctx).Fill().Padding(8).Gap(6).Children(func() {
+			group := components.FloatingButtonGroup(ctx, "截图操作", components.FloatingButtonGroupRaised, ui.Horizontal, []components.FloatingButtonGroupItem{
+				{ID: "copy", Label: "复制", Icon: lucide.Copy, Shortcut: "Enter"},
+				{ID: "pin", Label: "贴图", Icon: lucide.Pin, Shortcut: "Ctrl+T"},
+				{Separator: true},
+				{ID: "cancel", Label: "取消", Icon: lucide.X, IconOnly: true, Shortcut: "Esc"},
 			})
+			switch group.Clicked() {
+			case "copy":
+				c.copy(s)
+			case "pin":
+				c.pin(s)
+			case "cancel":
+				c.closeSelection()
+			}
 			if s.problem != "" {
-				components.Text(ctx, s.problem).Wrap()
+				components.Text(ctx, s.problem).FontSize(11).Wrap()
 			}
 		})
 	})})
@@ -285,7 +295,7 @@ func (c *capture) copy(s *selection) {
 	}
 	if err != nil {
 		s.problem = "复制失败，请重试。"
-		s.toolbar.SetSize(238, 96)
+		s.toolbar.SetSize(232, 86)
 		s.toolbar.Invalidate()
 		return
 	}

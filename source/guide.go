@@ -8,6 +8,7 @@ import (
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
+	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
 func (a *application) showGuide() {
@@ -15,10 +16,11 @@ func (a *application) showGuide() {
 		a.guide.Show()
 		return
 	}
-	a.guide = mygo.NewWindow(mygo.WindowOptions{Title: "欢迎使用 WinBox", Width: 480, Height: 440, MinWidth: 440, MinHeight: 400, Content: ui.View(func(c *ui.Context) {
+	a.guide = mygo.NewWindow(mygo.WindowOptions{Title: "欢迎使用 WinBox", Width: 480, Height: 440, MinWidth: 440, MinHeight: 400, Frameless: true, Content: ui.View(func(c *ui.Context) {
 		theme.Apply(c)
 		t := c.Theme()
 		ui.Column(c).Fill().Padding(design.SpaceXL).Gap(design.SpaceL).Children(func() {
+			design.WindowHeader(c, "", a.dismissGuide)
 			ui.Row(c).Gap(design.SpaceM).Children(func() {
 				if icon := appIconBitmap(); icon != nil {
 					components.Image(c, icon).Size(40, 40).Radius(8)
@@ -47,6 +49,8 @@ func (a *application) showGuide() {
 			})
 		})
 	})})
+	winapi.RoundWindow(a.guide.NativeHandle())
+	winapi.TrimCaption(a.guide.NativeHandle())
 	design.FadeIn(a.guide)
 	a.guide.OnClosed(func() { a.guide = nil })
 	a.guide.Show()

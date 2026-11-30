@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
-	"github.com/oneo-me/onevra/source/theme"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -82,7 +81,7 @@ func (l *launcher) createWindow() {
 		Title: "WinBox 快速运行", Hidden: true,
 		Width: l.width, Height: height,
 		MinWidth: l.width, MinHeight: height, MaxWidth: l.width, MaxHeight: height,
-		Frameless: true, SkipTaskbar: true, AlwaysOnTop: true,
+		Frameless: true, SkipTaskbar: true, AlwaysOnTop: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
 		Content: ui.View(l.view),
 	})
 	l.window.OnClosed(func() { l.window = nil })
@@ -227,7 +226,7 @@ func detailFor(item target) string {
 }
 
 func (l *launcher) view(c *ui.Context) {
-	theme.Apply(c)
+	design.ApplyVibrant(c)
 	t := c.Theme()
 	root := ui.Column(c).Fill().Padding(12).Gap(8)
 	root.Children(func() {

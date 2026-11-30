@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/oneo-me/onevra/source/theme"
 )
 
 const (
@@ -99,4 +101,33 @@ func FadeIn(w *mygo.Window) {
 			w.SetOpacity(float64(i) / steps)
 		}
 	}()
+}
+
+// ApplyVibrant applies the theme over a window material: the root turns
+// transparent and surfaces turn translucent, so Mica or Acrylic shows through.
+// Windows without a material keep the opaque theme.
+func ApplyVibrant(c *ui.Context) {
+	theme.Apply(c)
+	if !c.Vibrancy() {
+		return
+	}
+	th := *c.Theme()
+	th.Background = th.Background.Alpha(0.78)
+	th.Surface = th.Surface.Alpha(0.92)
+	th.SurfaceHover = th.SurfaceHover.Alpha(0.96)
+	th.SurfacePressed = th.SurfacePressed.Alpha(1)
+	c.SetTheme(&th)
+	c.Root().Background(th.Background)
+}
+
+// WindowHeader draws the title row of a frameless window: a draggable title
+// and a close button.
+func WindowHeader(c *ui.Context, title string, onClose func()) ui.Element {
+	header := ui.Row(c).FillWidth().Gap(SpaceM).Padding(0, 4, 0, 4).AlignItems(ui.Center)
+	header.Children(func() {
+		components.Text(c, title).FontSize(15).Bold()
+		ui.Spacer(c)
+		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(onClose)
+	})
+	return header.DragWindow()
 }
