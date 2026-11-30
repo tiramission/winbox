@@ -13,15 +13,33 @@ type Feature struct {
 	Key     string `json:"key"`
 }
 
+// SearchOptions picks which launcher sources are indexed and how many results
+// the window shows.
+type SearchOptions struct {
+	StartMenu bool `json:"startMenu"`
+	UWP       bool `json:"uwp"`
+	URL       bool `json:"url"`
+	Path      bool `json:"path"`
+	History   bool `json:"history"`
+	Limit     int  `json:"limit"`
+}
+
+// DefaultSearch turns every source on and shows eight results.
+var DefaultSearch = SearchOptions{StartMenu: true, UWP: true, URL: true, Path: true, History: true, Limit: 8}
+
+// LimitChoices are the result counts the settings offer.
+var LimitChoices = []int{5, 8, 12}
+
 // Preferences is everything WinBox keeps between launches.
 type Preferences struct {
-	Startup        bool       `json:"startup"`
-	Welcome        bool       `json:"welcome"`
-	Magnifier      bool       `json:"magnifier"`
-	AutoUpdate     bool       `json:"autoUpdate"`
-	SkippedVersion string     `json:"skippedVersion"`
-	LastCheck      int64      `json:"lastCheck"`
-	Features       [2]Feature `json:"features"`
+	Startup        bool          `json:"startup"`
+	Welcome        bool          `json:"welcome"`
+	Magnifier      bool          `json:"magnifier"`
+	AutoUpdate     bool          `json:"autoUpdate"`
+	SkippedVersion string        `json:"skippedVersion"`
+	LastCheck      int64         `json:"lastCheck"`
+	Search         SearchOptions `json:"search"`
+	Features       [2]Feature    `json:"features"`
 }
 
 // DefaultFeatures are the shortcuts WinBox ships with.
@@ -30,7 +48,7 @@ var DefaultFeatures = [2]Feature{{Enabled: true, Key: "Alt+Space"}, {Enabled: tr
 // Load reads preferences, falling back to the defaults for a fresh install or
 // an unreadable file.
 func Load(path string) (Preferences, error) {
-	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true}
+	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true, Search: DefaultSearch}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults, nil
@@ -42,12 +60,31 @@ func Load(path string) (Preferences, error) {
 	if err := json.Unmarshal(data, &value); err != nil {
 		return defaults, err
 	}
+	// A file written before search sources existed has no search block, so the
+	// defaults above survive the unmarshal. Only a bad count needs repair.
+	value.NormalizeSearch()
 	for i := range value.Features {
 		if value.Features[i].Key == "" {
 			value.Features[i].Key = defaults.Features[i].Key
 		}
 	}
 	return value, nil
+}
+
+// NormalizeSearch repairs a result count that is not one of the choices.
+func (p *Preferences) NormalizeSearch() {
+	for _, limit := range LimitChoices {
+		if p.Search.Limit == limit {
+			return
+		}
+	}
+	p.Search.Limit = DefaultSearch.Limit
+}
+
+// SearchEnabled reports whether at least one launcher source is on.
+func (p Preferences) SearchEnabled() bool {
+	s := p.Search
+	return s.StartMenu || s.UWP || s.URL || s.Path
 }
 
 // Save writes preferences atomically, replacing the previous file.

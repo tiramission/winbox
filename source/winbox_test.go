@@ -4,27 +4,173 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 
+	"github.com/tiramission/winbox/source/internal/apps"
 	"github.com/tiramission/winbox/source/internal/config"
 )
 
 func TestSearchRanksByMatchBeforeHistory(t *testing.T) {
 	entries := []target{{Name: "笔记本工具", Path: "prefix", Kind: kindApp}, {Name: "超级笔记本", Path: "contains", Kind: kindApp}, {Name: "笔记", Path: "exact", Kind: kindApp}, {Name: "笔记编辑器", Path: "recent", Kind: kindApp}, {Name: "Calculator", Path: "other", Kind: kindApp}}
-	got := searchApps(entries, " 笔记 ", map[string]int64{"contains": 900, "recent": 20, "prefix": 5})
+	got := searchApps(entries, " 笔记 ", map[string]int64{"contains": 900, "recent": 20, "prefix": 5}, true, 0)
 	want := []target{entries[2], entries[3], entries[0], entries[1]}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
+func TestSearchIgnoresHistoryWhenDisabled(t *testing.T) {
+	entries := []target{{Name: "笔记 A", Path: "a", Kind: kindApp}, {Name: "笔记 B", Path: "b", Kind: kindApp}}
+	history := map[string]int64{"b": 900}
+	if got := searchApps(entries, "笔记", history, true, 0); got[0].Path != "b" {
+		t.Fatalf("history order not applied: %v", got)
+	}
+	if got := searchApps(entries, "笔记", history, false, 0); got[0].Path != "a" {
+		t.Fatalf("history order still applied: %v", got)
+	}
+}
+
+func TestSearchHonoursLimit(t *testing.T) {
+	entries := []target{{Name: "笔记 A", Path: "a"}, {Name: "笔记 B", Path: "b"}, {Name: "笔记 C", Path: "c"}}
+	if got := searchApps(entries, "笔记", nil, true, 2); len(got) != 2 {
+		t.Fatalf("limit ignored: %v", got)
+	}
+	if got := searchApps(entries, "笔记", nil, true, 0); len(got) != 3 {
+		t.Fatalf("zero limit should mean no limit: %v", got)
+	}
+}
+
+func TestSearchDefaultsAndNormalization(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	fresh, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Search != config.DefaultSearch {
+		t.Fatalf("fresh defaults: %#v", fresh.Search)
+	}
+	// A file from before search sources existed must keep every source on.
+	legacy := filepath.Join(dir, "legacy.json")
+	if err := os.WriteFile(legacy, []byte(`{"magnifier":true,"features":[{"enabled":true,"key":"Alt+Space"},{"enabled":true,"key":"Ctrl+Shift+F1"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Load(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Search != config.DefaultSearch {
+		t.Fatalf("legacy file lost search defaults: %#v", loaded.Search)
+	}
+	// Turning everything off is a real choice and must survive a reload.
+	off := loaded
+	off.Search = config.SearchOptions{}
+	if err := config.Save(legacy, off); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := config.Load(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Search.StartMenu || reloaded.Search.UWP || reloaded.Search.URL || reloaded.Search.Path {
+		t.Fatalf("all-off state was reopened: %#v", reloaded.Search)
+	}
+	if reloaded.Search.Limit != config.DefaultSearch.Limit {
+		t.Fatalf("invalid limit not repaired: %d", reloaded.Search.Limit)
+	}
+	if reloaded.SearchEnabled() {
+		t.Fatal("all-off state reported a live source")
+	}
+}
+
+func TestLauncherFiltersBySearchOptions(t *testing.T) {
+	prefs := config.Preferences{Search: config.SearchOptions{StartMenu: true, UWP: true, URL: false, Path: false, History: true, Limit: 5}}
+	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}}}
+	l.list.Selected = &l.selected
+	l.query = "https://example.com"
+	l.filter()
+	if len(l.results) != 0 {
+		t.Fatalf("url direct target appeared while disabled: %v", l.results)
+	}
+	l.query = "C:\\Windows\\notepad.exe"
+	l.filter()
+	if len(l.results) != 0 {
+		t.Fatalf("path direct target appeared while disabled: %v", l.results)
+	}
+	l.query = "笔记"
+	l.filter()
+	if len(l.results) != 1 {
+		t.Fatalf("start menu result missing: %v", l.results)
+	}
+}
+
+func TestLauncherLimitCountsDirectTarget(t *testing.T) {
+	prefs := config.Preferences{Search: config.SearchOptions{StartMenu: true, URL: true, Limit: 2}}
+	entries := []target{{Name: "笔记 1", Path: "a"}, {Name: "笔记 2", Path: "b"}, {Name: "笔记 3", Path: "c"}}
+	l := launcher{preferences: &prefs, entries: entries}
+	l.list.Selected = &l.selected
+	l.query = "笔记"
+	l.filter()
+	if len(l.results) != 2 {
+		t.Fatalf("limit not applied: %d", len(l.results))
+	}
+}
+
+func TestLauncherHeightFollowsResults(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch}
+	l := launcher{preferences: &prefs}
+	for rows, want := range map[int]int{0: 244, 1: 244, 3: 244, 4: 288, 8: 464} {
+		l.results = make([]target, rows)
+		if got := l.preferredHeight(); got != want {
+			t.Errorf("%d rows: height %d, want %d", rows, got, want)
+		}
+	}
+}
+
+func TestRecentTargetsSkipMissingPaths(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "present.lnk")
+	if err := os.WriteFile(present, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries := []target{{Name: "present", Path: present, Kind: kindApp}, {Name: "gone", Path: filepath.Join(dir, "gone.lnk"), Kind: kindApp}, {Name: "uwp", Path: "shell:AppsFolder\\x", Kind: kindUWP}}
+	history := map[string]int64{present: 3, entries[1].Path: 2, entries[2].Path: 1}
+	got := recentTargets(entries, history)
+	if len(got) != 2 || got[0].Name != "present" || got[1].Name != "uwp" {
+		t.Fatalf("recent targets: %v", got)
+	}
+}
+
+func TestStartAppCacheFallsBackToStaleList(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "start-apps.json")
+	fresh := time.Now().Add(-time.Minute).Unix()
+	if err := os.WriteFile(path, []byte(`{"fetchedAt":`+itoa(fresh)+`,"apps":[{"Name":"Calculator","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh cache answers without running PowerShell at all.
+	got := apps.MergeStartApps(nil, true, apps.Cache{Path: path, MaxAge: time.Hour})
+	if len(got) != 1 || got[0].Name != "Calculator" {
+		t.Fatalf("fresh cache not used: %v", got)
+	}
+	if at := apps.LastFetch(path); time.Since(at) > time.Hour {
+		t.Fatalf("cache timestamp not read back: %v", at)
+	}
+	if got := apps.MergeStartApps(nil, false, apps.Cache{Path: path, MaxAge: time.Hour}); len(got) != 0 {
+		t.Fatalf("disabled UWP source still returned %v", got)
+	}
+}
+
 func TestLauncherKeyboardAndComposition(t *testing.T) {
-	l := launcher{entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}, {Name: "笔记编辑器", Path: "b", Kind: kindApp}}, focus: true}
+	prefs := config.Preferences{Search: config.DefaultSearch}
+	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}, {Name: "笔记编辑器", Path: "b", Kind: kindApp}}, focus: true}
 	l.list.Selected = &l.selected
 	tt := ui.NewTester(l.view, 580, 354)
 	tt.Type("笔记")
@@ -43,6 +189,34 @@ func TestLauncherKeyboardAndComposition(t *testing.T) {
 	// The result is live, but Enter belongs to the composing input method.
 	// There is no native window in this test, so activation would fail here.
 	tt.Key(0, ui.KeyEnter)
+}
+
+func TestLauncherEscClearsThenCloses(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch}
+	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}}, focus: true}
+	l.list.Selected = &l.selected
+	tt := ui.NewTester(l.view, 580, 354)
+	tt.Type("笔记")
+	if l.query != "笔记" {
+		t.Fatalf("typing did not reach the launcher: %q", l.query)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if l.query != "" {
+		t.Fatalf("Esc did not clear the query: %q", l.query)
+	}
+	if !tt.HasText("WinBox") {
+		t.Fatal("window closed instead of clearing the query")
+	}
+}
+
+func TestLauncherShowsClosedSourcesState(t *testing.T) {
+	prefs := config.Preferences{Search: config.SearchOptions{Limit: 8}}
+	l := launcher{preferences: &prefs}
+	l.list.Selected = &l.selected
+	tt := ui.NewTester(l.view, 580, 354)
+	if !tt.HasText("所有搜索源已关闭") {
+		t.Fatal("empty state did not mention the closed sources")
+	}
 }
 
 func TestPreferencesOverwriteAndReload(t *testing.T) {
@@ -64,6 +238,25 @@ func TestPreferencesOverwriteAndReload(t *testing.T) {
 	}
 }
 
+func TestSettingsPagesRenderInBothThemes(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := application{preferences: p}
+		a.settingsState.Category = categoryLauncher
+		tt := ui.NewTester(a.settingsView, 780, 660)
+		tt.SetDark(dark)
+		tt.Frame()
+		for _, title := range []string{"搜索源", "结果数量", "开始菜单应用"} {
+			if !tt.HasText(title) {
+				t.Fatalf("dark=%v: settings page is missing %q", dark, title)
+			}
+		}
+	}
+}
+
 func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
@@ -71,8 +264,8 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 			t.Fatal(err)
 		}
 		a := application{preferences: p}
-		a.settingsCategory = 1
-		tt := ui.NewTester(a.settingsView, 500, 430)
+		a.settingsState.Category = categoryLauncher
+		tt := ui.NewTester(a.settingsView, 780, 660)
 		tt.SetDark(dark)
 		if err := tt.Click("Alt+Space"); err != nil {
 			t.Fatal(err)
@@ -90,7 +283,11 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 func TestSettingSwitchCommitsPointerAndKeyboard(t *testing.T) {
 	on, updates := false, 0
 	tt := ui.NewTester(func(c *ui.Context) {
-		settingSwitch(c, on, "开机启动", func(value bool) { on = value; updates++ })
+		value := on
+		row := components.Switch(c, &value, "开机启动")
+		if value != on {
+			row.SetChanged().OnChange(func() { on = value; updates++ })
+		}
 	}, 350, 120)
 	if err := tt.Click("开机启动"); err != nil {
 		t.Fatal(err)
@@ -137,12 +334,28 @@ func TestCropAcrossMonitorsWithNegativeCoordinates(t *testing.T) {
 	}
 }
 
+func TestSingleLetterQuerySkipsContainsMatches(t *testing.T) {
+	entries := []target{{Name: "Excel", Path: "excel"}, {Name: "7-Zip File Manager", Path: "zip"}, {Name: "Everything", Path: "everything"}}
+	got := searchApps(entries, "e", nil, true, 0)
+	for _, item := range got {
+		if item.Name == "7-Zip File Manager" {
+			t.Fatalf("a name that only contains the letter was matched: %v", got)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("single-letter search got %v", got)
+	}
+	if got := searchApps(entries, "ip", nil, true, 0); len(got) != 1 || got[0].Name != "7-Zip File Manager" {
+		t.Fatalf("contains match lost for a longer query: %v", got)
+	}
+}
+
 func TestAcronymMatchesInitials(t *testing.T) {
 	entries := []target{
 		{Name: "Visual Studio Code", Path: "code", Kind: kindApp},
 		{Name: "Visual Studio", Path: "vs", Kind: kindApp},
 	}
-	got := searchApps(entries, "vsc", nil)
+	got := searchApps(entries, "vsc", nil, true, 0)
 	if len(got) != 1 || got[0].Path != "code" {
 		t.Fatalf("acronym search got %v", got)
 	}
@@ -162,11 +375,11 @@ func TestDirectTargetKinds(t *testing.T) {
 
 func TestPinyinInitialsMatch(t *testing.T) {
 	entries := prepareEntries([]target{{Name: "计算器", Path: "calc", Kind: kindUWP}})
-	got := searchApps(entries, "jsq", nil)
+	got := searchApps(entries, "jsq", nil, true, 0)
 	if len(got) != 1 || got[0].Path != "calc" {
 		t.Fatalf("pinyin initials search got %v", got)
 	}
-	if got := searchApps(entries, "jisuan", nil); len(got) != 1 {
+	if got := searchApps(entries, "jisuan", nil, true, 0); len(got) != 1 {
 		t.Fatalf("pinyin full search got %v", got)
 	}
 }
@@ -221,10 +434,32 @@ func TestFormatBytes(t *testing.T) {
 func TestUpdatePhasesRender(t *testing.T) {
 	for _, phase := range []updatePhase{updateIdle, updateChecking, updateLatest, updateAvailable, updateDownloading, updateReady, updateFailed} {
 		a := application{update: updateState{phase: phase, version: "9.9.9", notes: "- 修复问题", problem: "网络错误"}}
-		tt := ui.NewTester(a.updateView, 560, 640)
+		width, height := updateWindowSize(phase)
+		tt := ui.NewTester(a.updateView, width, height)
 		tt.SetDark(false)
 		tt.Frame()
 		tt.SetDark(true)
 		tt.Frame()
 	}
+}
+
+func TestUpdateWindowShrinksForSmallStates(t *testing.T) {
+	for _, phase := range []updatePhase{updateIdle, updateChecking, updateLatest, updateFailed, updateDownloading, updateReady} {
+		width, height := updateWindowSize(phase)
+		if width > 460 || height > 300 {
+			t.Errorf("phase %d still opens at %d × %d", phase, width, height)
+		}
+	}
+}
+
+func itoa(v int64) string {
+	if v == 0 {
+		return "0"
+	}
+	var digits []byte
+	for v > 0 {
+		digits = append([]byte{byte('0' + v%10)}, digits...)
+		v /= 10
+	}
+	return string(digits)
 }

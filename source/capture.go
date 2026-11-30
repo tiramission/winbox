@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -14,13 +15,19 @@ import (
 	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/oneo-me/onevra/source/theme"
 
+	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/winapi"
 )
+
+// pinHintDuration is how long a pin shows its scale after the wheel moves.
+const pinHintDuration = 600 * time.Millisecond
 
 type capture struct {
 	active    *selection
 	pins      []*mygo.Window
 	magnifier bool
+	// changed reports a pin was added or removed, so the tray menu can follow.
+	changed func()
 }
 type screenFrame struct {
 	bounds  image.Rectangle
@@ -118,13 +125,17 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			// Clip to the screen so a cross-screen selection has no border at the seam.
 			p.Clip(r, 0, func() {
 				full := s.region.Sub(f.bounds.Min)
-				p.Stroke(ui.Rect{X: r.X + float32(full.Min.X)*dx, Y: r.Y + float32(full.Min.Y)*dy, W: float32(full.Dx()) * dx, H: float32(full.Dy()) * dy}, accent, 0, 2)
+				edge := ui.Rect{X: r.X + float32(full.Min.X)*dx, Y: r.Y + float32(full.Min.Y)*dy, W: float32(full.Dx()) * dx, H: float32(full.Dy()) * dy}
+				// A dark hairline under the accent keeps the outline visible on
+				// light content without changing its weight.
+				p.Stroke(ui.Rect{X: edge.X - 1, Y: edge.Y - 1, W: edge.W + 2, H: edge.H + 2}, ui.Color{A: 60}, 0, 1)
+				p.Stroke(edge, accent, 0, 2)
 			})
 		}
 		if s.hasCursor && cropped.Empty() == false || s.hasCursor && s.dragging {
 			cx := r.X + float32(s.cursor.X-f.bounds.Min.X)*dx
 			cy := r.Y + float32(s.cursor.Y-f.bounds.Min.Y)*dy
-			guide := ui.Color{R: accent.R, G: accent.G, B: accent.B, A: 130}
+			guide := guideColor(accent)
 			if cx >= r.X && cx <= r.X+r.W {
 				p.Fill(ui.Rect{X: cx, Y: r.Y, W: 1, H: r.H}, guide, 0)
 			}
@@ -156,7 +167,7 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 		if !cropped.Empty() && s.region.Max.In(f.bounds) {
 			label := fmt.Sprintf("%d × %d", s.region.Dx(), s.region.Dy())
 			const labelSize float32 = 12
-			boxW, boxH := float32(len(label))*7.4+14, float32(22)
+			boxW, boxH := float32(len(label))*7.4+16, float32(24)
 			bx := r.X + float32(s.region.Max.X-f.bounds.Min.X)*dx - boxW
 			by := r.Y + float32(s.region.Max.Y-f.bounds.Min.Y)*dy + 8
 			if by+boxH > r.Y+r.H {
@@ -164,9 +175,10 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			}
 			bx = max(r.X+4, min(bx, r.X+r.W-boxW-4))
 			by = max(r.Y+4, min(by, r.Y+r.H-boxH-4))
-			p.Shadow(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, 8, 0, 2, 6, 0, ui.Color{A: 70})
-			p.Fill(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, ui.Color{R: 24, G: 22, B: 20, A: 225}, 8)
-			p.Text(bx+7, by+4, label, labelSize, ui.Color{R: 255, G: 255, B: 255, A: 255})
+			p.Shadow(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, 6, 0, 2, 6, 0, ui.Color{A: 60})
+			p.Fill(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, ui.Color{R: 26, G: 24, B: 21, A: 232}, 6)
+			p.Stroke(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, ui.Color{R: 255, G: 255, B: 255, A: 30}, 6, 1)
+			p.Text(bx+8, by+5, label, labelSize, ui.Color{R: 255, G: 255, B: 255, A: 255})
 		}
 	}).HandleInput(func(ev ui.InputEvent) bool {
 		if c.active != s || s.toolbar != nil {
@@ -216,8 +228,8 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 func selectionBounds(a, b image.Point) image.Rectangle { return image.Rect(a.X, a.Y, b.X, b.Y) }
 
 func (c *capture) showActions(s *selection, at image.Point) {
-	const width, height = 232, 58
-	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: width, Height: height, MinWidth: width, MinHeight: height, MaxWidth: width, MaxHeight: height, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Content: ui.View(func(ctx *ui.Context) {
+	const width, height = 236, 60
+	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: width, Height: height, MinWidth: width, MinHeight: height, MaxWidth: width, MaxHeight: height, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: ui.View(func(ctx *ui.Context) {
 		theme.Apply(ctx)
 		ctx.OnShortcut(0, ui.KeyEscape, c.closeSelection)
 		ctx.OnShortcut(0, ui.KeyEnter, func() { c.copy(s) })
@@ -245,7 +257,7 @@ func (c *capture) showActions(s *selection, at image.Point) {
 				c.closeSelection()
 			}
 			if s.problem != "" {
-				components.Text(ctx, s.problem).FontSize(11).Wrap()
+				components.Text(ctx, s.problem).FontSize(design.FontHint).Wrap()
 			}
 		})
 	})})
@@ -295,7 +307,7 @@ func (c *capture) copy(s *selection) {
 	}
 	if err != nil {
 		s.problem = "复制失败，请重试。"
-		s.toolbar.SetSize(232, 86)
+		s.toolbar.SetSize(236, 88)
 		s.toolbar.Invalidate()
 		return
 	}
@@ -312,10 +324,16 @@ func (c *capture) pin(s *selection) {
 	var initial image.Rectangle
 	var dragging bool
 	opacity := 1.0
+	// shownAt is when the scale hint last appeared, zero when it is hidden.
+	var shownAt time.Time
+	// base is the region the current zoom started from, so scaling stays
+	// centred instead of drifting towards the bottom-right corner.
+	base := region
+	scale := 1.0
 	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Content: ui.View(func(ctx *ui.Context) {
 		theme.Apply(ctx)
 		t := ctx.Theme()
-		frame := ui.Box(ctx).Fill().BorderWidth(1).BorderColor(t.Border)
+		frame := ui.Box(ctx).Fill().BorderWidth(1).BorderColor(t.Text.Alpha(0.18))
 		frame.Children(func() {
 			components.Image(ctx, bitmap).Fill().Cursor(ui.CursorGrab).HandleInput(func(ev ui.InputEvent) bool {
 				hwnd := w.NativeHandle()
@@ -330,6 +348,8 @@ func (c *capture) pin(s *selection) {
 					}
 					if ev.Clicks >= 2 {
 						winapi.PlacePixels(hwnd, original)
+						base, scale = original, 1
+						shownAt = time.Time{}
 						return true
 					}
 					start, initial, dragging = winapi.PointerPixels(hwnd, ev.X, ev.Y), winapi.WindowPixels(hwnd), true
@@ -355,20 +375,38 @@ func (c *capture) pin(s *selection) {
 						w.SetOpacity(opacity)
 						return true
 					}
-					rect := winapi.WindowPixels(hwnd)
-					scale := math.Pow(1.18, math.Copysign(1, float64(-ev.DY)))
-					size := image.Pt(max(1, int(math.Round(float64(rect.Dx())*scale))), max(1, int(math.Round(float64(rect.Dy())*scale))))
-					if max(size.X, size.Y) > 8192 || max(size.X, size.Y) < 32 {
+					next := scale * math.Pow(1.18, math.Copysign(1, float64(-ev.DY)))
+					width := int(math.Round(float64(original.Dx()) * next))
+					height := int(math.Round(float64(original.Dy()) * next))
+					if max(width, height) > 8192 || max(width, height) < 32 {
 						return true
 					}
-					winapi.PlacePixels(hwnd, image.Rectangle{Min: rect.Min, Max: rect.Min.Add(size)})
+					scale = next
+					// Grow around the centre of the original crop.
+					centre := base.Min.Add(image.Pt(base.Dx()/2, base.Dy()/2))
+					rect := image.Rectangle{Min: centre.Sub(image.Pt(width/2, height/2)), Max: centre.Add(image.Pt(width-width/2, height-height/2))}
+					winapi.PlacePixels(hwnd, rect)
+					shownAt = ctx.Now()
+					w.Invalidate()
+					ctx.After(pinHintDuration)
+					return true
 				default:
 					return false
 				}
 				return true
 			})
-			if frame.Hovered() {
-				ui.Box(ctx).Absolute().Top(4).Right(4).Children(func() {
+			if !shownAt.IsZero() && ctx.Now().Sub(shownAt) > pinHintDuration {
+				shownAt = time.Time{}
+			}
+			if frame.Hovered() || !shownAt.IsZero() {
+				ui.Row(ctx).Absolute().Top(4).Right(4).Gap(design.SpaceXS).Children(func() {
+					if !shownAt.IsZero() {
+						label := fmt.Sprintf("%d%%", int(math.Round(scale*100)))
+						box := ui.Box(ctx).Padding(5, 2).Radius(design.RadiusKeycap).Background(ui.Color{R: 26, G: 24, B: 21, A: 200})
+						box.Children(func() {
+							components.Text(ctx, label).FontSize(design.FontKeycap).TextColor(ui.Color{R: 255, G: 255, B: 255})
+						})
+					}
 					components.IconButton(ctx, lucide.X(), "关闭贴图", components.IconButtonCompact).OnClick(func() { w.Destroy() })
 				})
 			}
@@ -377,10 +415,16 @@ func (c *capture) pin(s *selection) {
 	winapi.HideSystemChrome(w.NativeHandle())
 	winapi.DisableActivation(w.NativeHandle())
 	c.pins = append(c.pins, w)
-	w.OnClosed(func() { c.forgetPin(w) })
+	w.OnClosed(func() {
+		c.forgetPin(w)
+	})
 	winapi.PlacePixels(w.NativeHandle(), region)
 	w.ShowInactive()
 	winapi.PlacePixels(w.NativeHandle(), region)
+
+	if c.changed != nil {
+		c.changed()
+	}
 }
 
 func (c *capture) forgetPin(w *mygo.Window) {
@@ -391,6 +435,9 @@ func (c *capture) forgetPin(w *mygo.Window) {
 		}
 	}
 	c.pins = kept
+	if c.changed != nil {
+		c.changed()
+	}
 }
 
 func (c *capture) closePins() {
@@ -398,6 +445,9 @@ func (c *capture) closePins() {
 		pin.Destroy()
 	}
 	c.pins = nil
+	if c.changed != nil {
+		c.changed()
+	}
 }
 
 func (c *capture) showPins() {
@@ -409,7 +459,7 @@ func (c *capture) showPins() {
 }
 
 func guideColor(accent ui.Color) ui.Color {
-	return ui.Color{R: accent.R, G: accent.G, B: accent.B, A: 170}
+	return ui.Color{R: accent.R, G: accent.G, B: accent.B, A: 90}
 }
 
 // nudge moves the selection by one pixel, or resizes it from the bottom-right

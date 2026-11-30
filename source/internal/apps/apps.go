@@ -5,10 +5,12 @@ import (
 	"image"
 	"io/fs"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/mozillazg/go-pinyin"
 	"golang.org/x/sys/windows"
@@ -32,8 +34,11 @@ type Target struct {
 	Initials         string
 }
 
-// Installed lists Start Menu shortcuts.
-func Installed() []Target {
+// Installed lists Start Menu shortcuts, or nothing when the source is off.
+func Installed(includeStartMenu bool) []Target {
+	if !includeStartMenu {
+		return nil
+	}
 	var entries []Target
 	seen := map[string]bool{}
 	for _, folder := range []*windows.KNOWNFOLDERID{windows.FOLDERID_StartMenu, windows.FOLDERID_CommonStartMenu} {
@@ -66,16 +71,28 @@ type startApp struct {
 	AppID string `json:"AppID"`
 }
 
+// Cache describes the packaged-app list kept between launches, so a launcher
+// window opens without waiting for PowerShell.
+type Cache struct {
+	Path    string
+	MaxAge  time.Duration
+	Refresh bool
+}
+
+type startAppCache struct {
+	FetchedAt int64      `json:"fetchedAt"`
+	Apps      []startApp `json:"apps"`
+}
+
 // MergeStartApps adds packaged applications without a Start Menu shortcut.
-func MergeStartApps(entries []Target) []Target {
-	command := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress")
-	command.SysProcAttr = winapi.HiddenProcess()
-	out, err := command.Output()
-	if err != nil {
+// The list comes from the cache when it is fresh, otherwise from Get-StartApps;
+// a failed query keeps the stale list instead of dropping every UWP result.
+func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
+	if !includeUWP {
 		return entries
 	}
-	var list []startApp
-	if err := json.Unmarshal(out, &list); err != nil {
+	list := packagedApps(cache)
+	if len(list) == 0 {
 		return entries
 	}
 	names := map[string]bool{}
@@ -94,6 +111,53 @@ func MergeStartApps(entries []Target) []Target {
 		entries = append(entries, Target{Name: app.Name, Path: "shell:AppsFolder\\" + app.AppID, Kind: KindUWP})
 	}
 	return entries
+}
+
+// LastFetch reports when the packaged-app cache was written, zero when there is
+// no readable cache.
+func LastFetch(path string) time.Time {
+	var saved startAppCache
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &saved)
+	}
+	return time.Unix(saved.FetchedAt, 0)
+}
+
+func packagedApps(cache Cache) []startApp {
+	var saved startAppCache
+	if cache.Path != "" {
+		if data, err := os.ReadFile(cache.Path); err == nil {
+			_ = json.Unmarshal(data, &saved)
+		}
+	}
+	if !cache.Refresh && saved.Apps != nil && time.Since(time.Unix(saved.FetchedAt, 0)) < cache.MaxAge {
+		return saved.Apps
+	}
+	list, err := queryStartApps()
+	if err != nil || list == nil {
+		return saved.Apps
+	}
+	if cache.Path != "" {
+		if data, err := json.Marshal(startAppCache{FetchedAt: time.Now().Unix(), Apps: list}); err == nil {
+			_ = os.MkdirAll(filepath.Dir(cache.Path), 0o700)
+			_ = os.WriteFile(cache.Path, data, 0o600)
+		}
+	}
+	return list
+}
+
+func queryStartApps() ([]startApp, error) {
+	command := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress")
+	command.SysProcAttr = winapi.HiddenProcess()
+	out, err := command.Output()
+	if err != nil {
+		return nil, err
+	}
+	var list []startApp
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
 }
 
 // Prepare fills icons and pronunciation keys used for matching.
@@ -153,6 +217,9 @@ func acronym(name string) string {
 	return strings.ToLower(b.String())
 }
 
+// matchScore ranks how well item matches query. A one-character query only
+// accepts a name that starts with it, so a stray letter does not pull in every
+// application whose name happens to contain it.
 func matchScore(item Target, query string) int {
 	lower := strings.ToLower(item.Name)
 	if lower == query {
@@ -175,14 +242,15 @@ func matchScore(item Target, query string) int {
 	if acronym(item.Name) == query {
 		return 70
 	}
-	if strings.Contains(lower, query) {
+	if len([]rune(query)) > 1 && strings.Contains(lower, query) {
 		return 60
 	}
 	return 0
 }
 
-// Search ranks targets by name match, then by recent use.
-func Search(entries []Target, query string, history map[string]int64) []Target {
+// Search ranks targets by name match, then by recent use when useHistory is
+// set, and returns at most limit results. A limit below one means no limit.
+func Search(entries []Target, query string, history map[string]int64, useHistory bool, limit int) []Target {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return nil
@@ -206,11 +274,16 @@ func Search(entries []Target, query string, history map[string]int64) []Target {
 		if x.score != y.score {
 			return x.score > y.score
 		}
-		if a, b := history[x.item.Path], history[y.item.Path]; a != b {
-			return a > b
+		if useHistory {
+			if a, b := history[x.item.Path], history[y.item.Path]; a != b {
+				return a > b
+			}
 		}
 		return strings.ToLower(x.item.Name) < strings.ToLower(y.item.Name)
 	})
+	if limit > 0 && len(matches) > limit {
+		matches = matches[:limit]
+	}
 	results := make([]Target, 0, len(matches))
 	for _, match := range matches {
 		results = append(results, match.item)

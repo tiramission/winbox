@@ -56,6 +56,7 @@ func (a *application) checkUpdates(manual bool) {
 		return
 	}
 	a.update = updateState{phase: updateChecking}
+	a.syncTray()
 	if manual {
 		a.showUpdateWindow()
 	}
@@ -86,6 +87,7 @@ func (a *application) checkUpdates(manual bool) {
 				a.showUpdateWindow()
 			}
 			a.resizeUpdateWindow()
+			a.syncTray()
 			if a.updateWindow != nil {
 				a.updateWindow.Invalidate()
 			}
@@ -109,6 +111,7 @@ func (a *application) installUpdate() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.updateCancel = cancel
 	up := a.pending
+	a.syncTray()
 	go func() {
 		err := up.Install(ctx, func(downloaded, total int64) {
 			mygo.RunOnMain(func() {
@@ -129,6 +132,7 @@ func (a *application) installUpdate() {
 				a.update.phase = updateReady
 			}
 			a.resizeUpdateWindow()
+			a.syncTray()
 			if a.updateWindow != nil {
 				a.updateWindow.Invalidate()
 			}
@@ -178,7 +182,7 @@ func (a *application) updateView(c *ui.Context) {
 	c.OnShortcut(0, ui.KeyEscape, a.closeUpdateWindow)
 	root := ui.Column(c).Fill().Padding(design.SpaceL).Gap(design.SpaceM)
 	root.Children(func() {
-		design.WindowHeader(c, "软件更新", a.closeUpdateWindow)
+		a.updateHeader(c)
 		switch a.update.phase {
 		case updateChecking:
 			design.StateBlock(c, lucide.RefreshCw, "正在检查更新…", "当前版本 "+appVersion)
@@ -196,7 +200,7 @@ func (a *application) updateView(c *ui.Context) {
 			design.StateBlock(c, lucide.RefreshCw, "准备检查更新", "当前版本 "+appVersion)
 		}
 		ui.Spacer(c)
-		ui.Row(c).Gap(design.SpaceS).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.SpaceS).Children(func() {
 			ui.Spacer(c)
 			switch a.update.phase {
 			case updateAvailable:
@@ -222,14 +226,32 @@ func (a *application) updateView(c *ui.Context) {
 	})
 }
 
+// updateHeader draws the product icon, the title and the version badge, so the
+// window reads as part of WinBox rather than a bare dialog.
+func (a *application) updateHeader(c *ui.Context) {
+	header := ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Padding(0, 4, 0, 4)
+	header.Children(func() {
+		if icon := appIconBitmap(); icon != nil {
+			components.Image(c, icon).Size(24, 24).Radius(6)
+		}
+		components.Text(c, "WinBox 更新").FontSize(design.FontCard).Bold()
+		if v := a.update.version; v != "" && a.update.phase != updateLatest && a.update.phase != updateFailed {
+			components.Badge(c, "v"+v, components.BadgeOptions{Tone: components.BadgeAccent})
+		}
+		ui.Spacer(c)
+		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(a.closeUpdateWindow)
+	})
+	header.DragWindow()
+}
+
 func (a *application) updateDetails(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Gap(design.SpaceS).Children(func() {
-		components.Badge(c, "v"+a.update.version, components.BadgeOptions{Tone: components.BadgeAccent})
+	ui.Row(c).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
+		components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontBody).Bold()
 		components.Text(c, "当前 "+appVersion).FontSize(design.FontHint).TextColor(t.TextMuted)
 	})
-	components.Text(c, "发行说明").FontSize(design.FontBody).Bold()
-	components.ScrollView(c, components.ScrollViewOptions{}).Height(220).Children(func() {
+	components.Text(c, "发行说明").FontSize(design.FontHint).TextColor(t.TextMuted)
+	components.ScrollView(c, components.ScrollViewOptions{}).Height(330).Children(func() {
 		markdown.View(c, a.update.notes, nil)
 	})
 }
@@ -240,8 +262,9 @@ func (a *application) updateProgress(c *ui.Context) {
 	if a.update.size > 0 {
 		value = float64(a.update.downloaded) / float64(a.update.size)
 	}
+	design.StateBlock(c, lucide.Download, "正在下载 v"+a.update.version, formatBytes(a.update.downloaded)+" / "+formatBytes(a.update.size))
 	components.Progress(c, value)
-	components.Text(c, fmt.Sprintf("正在下载 v%s · %s / %s", a.update.version, formatBytes(a.update.downloaded), formatBytes(a.update.size))).FontSize(design.FontHint).TextColor(t.TextMuted)
+	components.Text(c, "下载完成后可以立即重启升级").FontSize(design.FontHint).TextColor(t.TextMuted)
 }
 
 func (a *application) updateReadyView(c *ui.Context) {
@@ -293,11 +316,15 @@ func lastCheckLabel(unix int64) string {
 func updateWindowSize(phase updatePhase) (int, int) {
 	switch phase {
 	case updateAvailable:
-		return 520, 560
+		return 500, 560
 	case updateDownloading:
-		return 460, 300
+		return 420, 280
+	case updateFailed:
+		return 420, 240
+	case updateReady:
+		return 380, 240
 	default:
-		return 420, 320
+		return 380, 220
 	}
 }
 

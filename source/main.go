@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"image/png"
 	"log"
 	"os"
@@ -29,7 +30,15 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.4.1"
+const appVersion = "0.5.0"
+
+// trayItems holds the menu entries whose state follows the application.
+type trayItems struct {
+	quick, capture      *mygo.MenuItem
+	showPins, closePins *mygo.MenuItem
+	startup             *mygo.MenuItem
+	check               *mygo.MenuItem
+}
 
 type application struct {
 	preferences      config.Preferences
@@ -39,9 +48,9 @@ type application struct {
 	startupProblem   string
 	recording        int
 	tray             *mygo.Tray
+	trayMenu         trayItems
 	settings         *mygo.Window
-	settingsCategory int
-	settingsQuery    string
+	settingsState    components.SettingsState
 	guide            *mygo.Window
 	toastMessage     string
 	toastKind        string
@@ -145,29 +154,43 @@ func (a *application) runAction(action string) {
 		}
 	}
 }
+
 func (a *application) start() error {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "快速运行", Click: func(*mygo.MenuItem, *mygo.Window) { a.launcher.toggle() }},
-		{Label: "截图", Click: func(*mygo.MenuItem, *mygo.Window) {
+		{ID: "quick", Label: "快速运行", Click: func(*mygo.MenuItem, *mygo.Window) { a.launcher.toggle() }},
+		{ID: "capture", Label: "截图", Click: func(*mygo.MenuItem, *mygo.Window) {
 			if err := a.screen.begin(); err != nil {
 				a.reportCaptureError(err)
 			}
 		}},
 		{Type: "separator"},
-		{Label: "显示全部贴图", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.showPins() }},
-		{Label: "关闭全部贴图", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.closePins() }},
+		{ID: "show-pins", Label: "显示全部贴图", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.showPins() }},
+		{ID: "close-pins", Label: "关闭全部贴图", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.closePins(); a.syncTray() }},
 		{Type: "separator"},
-		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
-		{Label: "关于 WinBox", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
+		{ID: "startup", Type: "checkbox", Label: "开机启动", Click: func(*mygo.MenuItem, *mygo.Window) { a.updateStartup(!a.preferences.Startup) }},
 		{Type: "separator"},
-		{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkUpdates(true) }},
-		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+		{ID: "settings", Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
+		{ID: "about", Label: "关于 WinBox", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.openCategory(categoryAbout)
+			a.showSettings()
+		}},
+		{Type: "separator"},
+		{ID: "check", Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkUpdates(true) }},
+		{ID: "quit", Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
-	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox", Icon: trayImage, ToolTip: "WinBox", Menu: menu})
+	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox", Icon: trayImage, ToolTip: a.trayTip(), Menu: menu})
 	if err != nil {
 		return err
 	}
 	a.tray = tray
+	a.trayMenu = trayItems{
+		quick:     menu.ItemByID("quick"),
+		capture:   menu.ItemByID("capture"),
+		showPins:  menu.ItemByID("show-pins"),
+		closePins: menu.ItemByID("close-pins"),
+		startup:   menu.ItemByID("startup"),
+		check:     menu.ItemByID("check"),
+	}
 	tray.OnClick(a.showSettings)
 	for i, entry := range a.preferences.Features {
 		if !entry.Enabled {
@@ -180,9 +203,68 @@ func (a *application) start() error {
 		a.runtimeKeys[i] = entry.Key
 	}
 	a.screen.magnifier = a.preferences.Magnifier
-	a.launcher.historyPath = filepath.Join(filepath.Dir(a.path), "usage.json")
-	a.launcher.refresh()
+	a.screen.changed = a.syncTray
+	dir := filepath.Dir(a.path)
+	a.launcher.historyPath = filepath.Join(dir, "usage.json")
+	a.launcher.cachePath = filepath.Join(dir, startAppsFile)
+	a.launcher.preferences = &a.preferences
+	a.launcher.refresh(false)
+	a.syncTray()
 	return nil
+}
+
+// syncTray keeps the menu's check marks, disabled items and tooltip in step
+// with the current settings and open pins.
+func (a *application) syncTray() {
+	if a.tray == nil {
+		return
+	}
+	a.tray.SetToolTip(a.trayTip())
+	items := a.trayMenu
+	if items.startup != nil {
+		items.startup.SetChecked(a.preferences.Startup)
+	}
+	pins := len(a.screen.pins)
+	if items.showPins != nil {
+		items.showPins.SetEnabled(pins > 0)
+	}
+	if items.closePins != nil {
+		items.closePins.SetEnabled(pins > 0)
+	}
+	if items.quick != nil {
+		enabled := a.preferences.Features[0].Enabled
+		items.quick.SetEnabled(enabled)
+		items.quick.SetSubtitle(disabledHint(enabled))
+	}
+	if items.capture != nil {
+		enabled := a.preferences.Features[1].Enabled
+		items.capture.SetEnabled(enabled)
+		items.capture.SetSubtitle(disabledHint(enabled))
+	}
+	if items.check != nil {
+		busy := a.update.phase == updateChecking || a.update.phase == updateDownloading
+		items.check.SetEnabled(!busy)
+		if busy {
+			items.check.SetSubtitle("正在检查")
+		} else {
+			items.check.SetSubtitle("")
+		}
+	}
+}
+
+func disabledHint(enabled bool) string {
+	if enabled {
+		return ""
+	}
+	return "已在设置中关闭"
+}
+
+func (a *application) trayTip() string {
+	tip := "WinBox"
+	if a.preferences.Features[0].Enabled && a.preferences.Features[0].Key != "" {
+		tip += " · " + a.preferences.Features[0].Key
+	}
+	return tip
 }
 
 func (a *application) register(i int, key string) error {
@@ -228,3 +310,5 @@ func appIconBitmap() *ui.Bitmap {
 	})
 	return appIconValue
 }
+
+var _ = fmt.Sprintf

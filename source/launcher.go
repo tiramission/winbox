@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,30 +20,63 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// Layout constants of the launcher window. The height follows the number of
+// results, so an empty window stays as small as its content.
+const (
+	launcherPadding  = 12
+	launcherInput    = 40
+	launcherRow      = 44
+	launcherFooter   = 32
+	launcherGap      = 8
+	launcherEmpty    = 132
+	launcherMinH     = 156
+	launcherMaxH     = 480
+	launcherRecent   = 5
+	startAppsMaxAge  = 24 * time.Hour
+	startAppsFile    = "start-apps.json"
+)
+
 type launcher struct {
 	window                    *mygo.Window
-	width                     int
+	width, height             int
 	input                     ui.Handle
 	focus                     bool
 	previous                  uintptr
 	query, lastQuery, problem string
-	entries, results          []target
+	entries, results, recent  []target
 	selected                  int
 	list                      components.ListState
-	historyPath               string
+	historyPath, cachePath    string
 	history                   map[string]int64
 	loading                   bool
+	built                     bool
+	builtOptions              config.SearchOptions
+	generation                int
 	icons                     map[string]*ui.Bitmap
+	preferences               *config.Preferences
 }
 
-func (l *launcher) refresh() {
-	if l.loading {
+// refresh rebuilds the index for the current search sources. A newer request
+// supersedes a running one, so a settings change cannot be overwritten by the
+// results it replaced.
+func (l *launcher) refresh(force bool) {
+	options := l.preferences.Search
+	// Rebuilding is only skippable while the index matches the sources in use.
+	if !force && !l.loading && l.built && l.builtOptions == options {
 		return
 	}
+	l.generation++
+	generation := l.generation
 	l.loading = true
+	l.built = true
+	l.builtOptions = options
+	cache := appCache{Path: l.cachePath, MaxAge: startAppsMaxAge, Refresh: force}
 	loadHistory := l.history == nil
 	go func() {
-		entries := prepareEntries(mergeStartApps(installedApps()))
+		var entries []target
+		if options.StartMenu || options.UWP {
+			entries = prepareEntries(mergeStartApps(installedApps(options.StartMenu), options.UWP, cache))
+		}
 		history := make(map[string]int64)
 		if loadHistory {
 			if data, err := os.ReadFile(l.historyPath); err == nil {
@@ -50,20 +84,49 @@ func (l *launcher) refresh() {
 			}
 		}
 		mygo.RunOnMain(func() {
+			if generation != l.generation {
+				return
+			}
 			l.loading = false
 			l.entries = entries
 			if l.history == nil {
-				if history == nil {
-					history = make(map[string]int64)
-				}
 				l.history = history
 			}
+			l.recent = recentTargets(l.entries, l.history)
 			l.filter()
+			l.fit()
 			if l.window != nil {
 				l.window.Invalidate()
 			}
 		})
 	}()
+}
+
+// recentTargets lists the most recently opened applications that still exist,
+// newest first.
+func recentTargets(entries []target, history map[string]int64) []target {
+	type used struct {
+		item target
+		at   int64
+	}
+	var list []used
+	for _, entry := range entries {
+		if at := history[entry.Path]; at != 0 {
+			list = append(list, used{entry, at})
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].at > list[j].at })
+	var recent []target
+	for _, item := range list {
+		if len(recent) == launcherRecent {
+			break
+		}
+		if _, err := os.Stat(item.item.Path); err != nil && item.item.Kind != kindUWP {
+			continue
+		}
+		recent = append(recent, item.item)
+	}
+	return recent
 }
 
 func (l *launcher) preferredWidth() int {
@@ -74,13 +137,22 @@ func (l *launcher) preferredWidth() int {
 	return 660
 }
 
+// preferredHeight follows the number of rows the window shows.
+func (l *launcher) preferredHeight() int {
+	// The empty state and a short result list share one floor, so typing a
+	// character that narrows the list to one row does not shrink the window.
+	body := max(launcherEmpty, launcherRow*len(l.results))
+	height := launcherPadding*2 + launcherInput + launcherFooter + body + launcherGap*2
+	return max(launcherMinH, min(launcherMaxH, height))
+}
+
 func (l *launcher) createWindow() {
 	l.width = l.preferredWidth()
-	const height = 420
+	l.height = l.preferredHeight()
 	l.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: "WinBox 快速运行", Hidden: true,
-		Width: l.width, Height: height,
-		MinWidth: l.width, MinHeight: height, MaxWidth: l.width, MaxHeight: height,
+		Width: l.width, Height: l.height,
+		MinWidth: l.width, MinHeight: launcherMinH, MaxWidth: l.width, MaxHeight: launcherMaxH,
 		Frameless: true, SkipTaskbar: true, AlwaysOnTop: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
 		Content: ui.View(l.view),
 	})
@@ -88,6 +160,23 @@ func (l *launcher) createWindow() {
 	winapi.RoundWindow(l.window.NativeHandle())
 	design.FadeIn(l.window)
 	winapi.TrimCaption(l.window.NativeHandle())
+}
+
+// fit resizes the window to the current result count while it is hidden, so
+// the new layout appears in one step instead of jumping after it shows.
+func (l *launcher) fit() {
+	if l.window == nil {
+		return
+	}
+	height := l.preferredHeight()
+	if height == l.height {
+		return
+	}
+	l.height = height
+	l.window.SetSize(l.width, height)
+	if l.window.IsVisible() {
+		l.place()
+	}
 }
 
 // show brings the search window forward, creating it when hidden.
@@ -117,11 +206,14 @@ func (l *launcher) toggle() {
 	l.query, l.lastQuery, l.problem = "", "", ""
 	l.filter()
 	l.focus = true
+	l.fit()
 	l.place()
 	l.window.Show()
 	l.window.Focus()
 	l.window.Invalidate()
-	l.refresh()
+	if !l.loading {
+		l.refresh(false)
+	}
 }
 
 func (l *launcher) place() {
@@ -133,7 +225,7 @@ func (l *launcher) place() {
 	}
 	x := work.X + (work.Width-l.width)/2
 	y := work.Y + work.Height*22/100
-	l.window.SetBounds(mygo.Rectangle{X: x, Y: y, Width: l.width, Height: 420})
+	l.window.SetBounds(mygo.Rectangle{X: x, Y: y, Width: l.width, Height: l.height})
 }
 
 func (l *launcher) dismiss() {
@@ -145,14 +237,33 @@ func (l *launcher) dismiss() {
 	l.previous = 0
 }
 
+// clear resets the query and keeps the window open, so Esc first empties the
+// field and only closes on the second press.
+func (l *launcher) clear() {
+	l.query, l.lastQuery, l.problem = "", "", ""
+	l.filter()
+	l.focus = true
+	l.fit()
+	if l.window != nil {
+		l.window.Invalidate()
+	}
+}
+
 func (l *launcher) filter() {
-	l.results = searchApps(l.entries, l.query, l.history)
-	if direct, ok := directTarget(l.query); ok {
-		l.results = append([]target{direct}, l.results...)
+	options := l.preferences.Search
+	var results []target
+	if strings.TrimSpace(l.query) == "" {
+		results = l.recent
+	} else {
+		results = searchApps(l.entries, l.query, l.history, options.History, 0)
+		if direct, ok := directTarget(l.query); ok && (direct.Kind != kindURL || options.URL) && (direct.Kind != kindPath || options.Path) {
+			results = append([]target{direct}, results...)
+		}
 	}
-	if len(l.results) > 8 {
-		l.results = l.results[:8]
+	if len(results) > options.Limit {
+		results = results[:options.Limit]
 	}
+	l.results = results
 	l.selected = 0
 	l.list.ScrollTo(0, ui.Start)
 }
@@ -170,7 +281,7 @@ func (l *launcher) activate(index int) {
 		l.problem = "无法打开「" + item.Name + "」。请检查路径或应用是否可用。"
 		return
 	}
-	if item.Kind == kindApp {
+	if item.Kind == kindApp || item.Kind == kindUWP {
 		if l.history == nil {
 			l.history = make(map[string]int64)
 		}
@@ -206,6 +317,18 @@ func iconFor(kind string) func() *ui.SVG {
 	return lucide.AppWindow
 }
 
+func kindLabel(kind string) string {
+	switch kind {
+	case kindURL:
+		return "网址"
+	case kindPath:
+		return "路径"
+	case kindUWP:
+		return "应用"
+	}
+	return "应用"
+}
+
 func detailFor(item target) string {
 	switch item.Kind {
 	case kindURL:
@@ -228,38 +351,55 @@ func detailFor(item target) string {
 func (l *launcher) view(c *ui.Context) {
 	design.ApplyVibrant(c)
 	t := c.Theme()
-	root := ui.Column(c).Fill().Padding(12).Gap(8)
+	root := ui.Column(c).Fill().Padding(launcherPadding).Gap(launcherGap)
 	root.Children(func() {
-		input := components.TextBox(c, &l.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).Label("搜索应用").Placeholder("搜索应用，或输入网址、本地路径").FillWidth().Bind(&l.input)
-		if l.focus {
-			l.focus = false
-			l.input.Focus(c)
-		}
-		input.OnSubmit(func() { l.activate(l.selected) })
-		if !input.Composing() {
-			l.input.OnShortcut(c, 0, ui.KeyDown, func() { l.move(1) })
-			l.input.OnShortcut(c, 0, ui.KeyUp, func() { l.move(-1) })
-			c.OnShortcut(0, ui.KeyEscape, l.dismiss)
-		}
+		field := ui.Box(c).FillWidth().Height(launcherInput)
+		field.Children(func() {
+			input := components.TextBox(c, &l.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).Label("搜索应用").Placeholder("搜索应用，或输入网址、本地路径").FillWidth().Bind(&l.input)
+			if l.focus {
+				l.focus = false
+				l.input.Focus(c)
+			}
+			input.OnSubmit(func() { l.activate(l.selected) })
+			if !input.Composing() {
+				l.input.OnShortcut(c, 0, ui.KeyDown, func() { l.move(1) })
+				l.input.OnShortcut(c, 0, ui.KeyUp, func() { l.move(-1) })
+				c.OnShortcut(0, ui.KeyEscape, func() {
+					if l.query != "" {
+						l.clear()
+						return
+					}
+					l.dismiss()
+				})
+			}
+			if l.query != "" {
+				ui.Box(c).Absolute().Right(6).Top(7).Children(func() {
+					components.IconButton(c, lucide.X(), "清除搜索", components.IconButtonCompact).OnClick(l.clear)
+				})
+			}
+		})
 		if l.query != l.lastQuery {
 			l.lastQuery = l.query
 			l.problem = ""
 			l.filter()
+			l.fit()
 		}
 		if l.problem != "" {
-			components.Text(c, l.problem).FontSize(12).TextColor(t.Danger).Wrap()
+			components.Text(c, l.problem).FontSize(design.FontButton).TextColor(t.Danger).Wrap()
 		}
 		if len(l.results) == 0 {
 			l.emptyState(c)
 		} else {
 			components.List(c, &l.list, len(l.results), func(i int) {
 				item := l.results[i]
-				row := ui.Row(c).FillWidth().Gap(design.SpaceM).Padding(design.SpaceS + 2).Radius(design.RadiusControl)
-				if i != l.selected && row.Hovered() {
+				row := ui.Row(c).FillWidth().Height(launcherRow).Gap(design.SpaceM).Padding(design.SpaceS, design.SpaceS).Radius(design.RadiusControl)
+				if i == l.selected {
+					row.Background(t.Accent.Alpha(0.10)).BorderWidth(1).BorderColor(t.Accent.Alpha(0.28))
+				} else if row.Hovered() {
 					row.Background(t.Text.Alpha(0.05))
 				}
 				row.Children(func() {
-					tile := ui.Box(c).Size(28, 28).Radius(design.RadiusControl).Center().Background(t.Text.Alpha(0.06))
+					tile := ui.Box(c).Size(26, 26).Radius(design.RadiusControl).Center().Background(t.Text.Alpha(0.06))
 					tile.Children(func() {
 						l.itemIcon(c, item)
 					})
@@ -268,16 +408,22 @@ func (l *launcher) view(c *ui.Context) {
 						components.Text(c, detailFor(item)).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 					})
 					ui.Spacer(c)
-					if i == l.selected {
-						design.Keycap(c, "↵")
+					if i == l.selected || row.Hovered() {
+						components.Badge(c, kindLabel(item.Kind), components.BadgeOptions{Tone: components.BadgeNeutral})
 					}
 				})
 			}).Fill()
 		}
-		ui.Row(c).Gap(design.SpaceL).Padding(design.SpaceXS, 2, design.SpaceXS, 2).Children(func() {
+		ui.Row(c).FillWidth().Height(launcherFooter).Gap(design.SpaceL).Children(func() {
+			components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
+			ui.Spacer(c)
 			l.hint(c, "↑↓", "选择")
 			l.hint(c, "Enter", "打开")
-			l.hint(c, "Esc", "关闭")
+			if l.query != "" {
+				l.hint(c, "Esc", "清空")
+			} else {
+				l.hint(c, "Esc", "关闭")
+			}
 		})
 	})
 }
@@ -291,9 +437,17 @@ func (l *launcher) hint(c *ui.Context, key, label string) {
 }
 
 func (l *launcher) emptyState(c *ui.Context) {
+	if !l.preferences.SearchEnabled() {
+		ui.Column(c).Fill().Center().Gap(design.SpaceS).Children(func() {
+			components.Icon(c, lucide.SearchX).Size(22, 22).TextColor(c.Theme().TextMuted)
+			components.Text(c, "所有搜索源已关闭").FontSize(design.FontBody)
+			components.Text(c, "在设置里重新打开开始菜单、UWP、网址或路径").FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
+		})
+		return
+	}
 	message, hint := "输入应用名称开始搜索", "也可以粘贴网址或本地路径"
 	switch {
-	case l.loading && l.query != "":
+	case l.loading:
 		message, hint = "正在读取开始菜单…", "很快就好"
 	case l.query != "":
 		message, hint = "没有找到「"+l.query+"」", "换个关键词，或直接输入完整路径"

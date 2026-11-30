@@ -3,6 +3,7 @@ package main
 import "github.com/tiramission/winbox/source/internal/apps"
 
 type target = apps.Target
+type appCache = apps.Cache
 
 const (
 	kindApp  = apps.KindApp
@@ -17,4 +18,5 @@ var (
 	prepareEntries = apps.Prepare
 	searchApps     = apps.Search
 	directTarget   = apps.Direct
+	cacheFetchedAt = apps.LastFetch
 )

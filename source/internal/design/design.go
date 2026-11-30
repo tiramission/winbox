@@ -19,14 +19,25 @@ const (
 	SpaceL  = 16
 	SpaceXL = 24
 
+	RadiusKeycap = 4
 	RadiusControl = 6
 	RadiusCard    = 10
+	RadiusWindow  = 12
 
-	FontTitle  = 20
-	FontCard   = 15
-	FontBody   = 13
-	FontButton = 12
+	FontKeycap = 11
 	FontHint   = 11
+	FontButton = 12
+	FontBody   = 13
+	FontCard   = 15
+	FontTitle  = 20
+
+	// KeycapHeight and KeycapMinWidth keep every shortcut badge on the same
+	// baseline, whatever the label's length.
+	KeycapHeight   = 20
+	KeycapMinWidth = 24
+	KeycapPadding  = 6
+	// KeycapWideWidth fits the two-glyph arrow label.
+	KeycapWideWidth = 30
 )
 
 // PageTitle is the heading of a settings-like page.
@@ -50,15 +61,30 @@ func Card(c *ui.Context, title, description string, body func()) ui.Element {
 	return card
 }
 
-// Keycap is a short keyboard shortcut shown as a physical key.
+// Keycap is a short keyboard shortcut shown as a physical key. Every keycap is
+// the same height and has a minimum width, so a row of hints lines up.
 func Keycap(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
-	cap := ui.Box(c).Padding(6, 2).Radius(SpaceXS)
+	width := float32(KeycapMinWidth)
+	if label == "↑↓" {
+		width = float32(KeycapWideWidth)
+	}
+	cap := ui.Box(c).Height(KeycapHeight).MinWidth(width).Radius(RadiusKeycap).Center()
+	cap.Padding(0, KeycapPadding)
 	cap.Background(t.Text.Alpha(0.06)).BorderWidth(1).BorderColor(t.Border)
 	cap.Children(func() {
-		components.Text(c, label).FontSize(FontHint).TextColor(t.TextMuted)
+		components.Text(c, label).FontSize(FontKeycap).TextColor(t.TextMuted).SingleLine()
 	})
 	return cap
+}
+
+// Hint is one shortcut and what it does, used in the launcher footer.
+func Hint(c *ui.Context, key, label string) ui.Element {
+	t := c.Theme()
+	return ui.Row(c).Gap(SpaceXS).Children(func() {
+		Keycap(c, key)
+		components.Text(c, label).FontSize(FontHint).TextColor(t.TextMuted)
+	})
 }
 
 // StateBlock fills the space with an icon, a title and a hint.
@@ -73,15 +99,20 @@ func StateBlock(c *ui.Context, icon func() *ui.SVG, title, hint string) ui.Eleme
 	})
 }
 
-// IconTile gives a launcher result its icon a soft plate.
-func IconTile(c *ui.Context, icon func() *ui.SVG) ui.Element {
-	t := c.Theme()
-	tile := ui.Box(c).Size(28, 28).Radius(RadiusControl).Center()
-	tile.Background(t.Text.Alpha(0.06))
-	tile.Children(func() {
-		components.Icon(c, icon).Size(16, 16).TextColor(t.TextMuted)
-	})
-	return tile
+// ShadowCard lifts a surface a little off the window.
+func ShadowCard(c *ui.Context, e ui.Element) ui.Element {
+	return e.Shadow(0, 1, 3, 0, c.Theme().Text.Alpha(0.06))
+}
+
+// ShadowOverlay lifts a floating panel above the content it covers.
+func ShadowOverlay(c *ui.Context, e ui.Element) ui.Element {
+	return e.Shadow(0, 2, 10, 0, c.Theme().Text.Alpha(0.12))
+}
+
+// ShadowToolbar is the strongest lift, for the screenshot toolbar that sits on
+// top of an arbitrary desktop image.
+func ShadowToolbar(c *ui.Context, e ui.Element) ui.Element {
+	return e.Shadow(0, 6, 18, 0, c.Theme().Text.Alpha(0.18))
 }
 
 // FadeIn shows w by bringing its opacity from 0 to 1 over 140 ms. Call it
@@ -125,7 +156,7 @@ func ApplyVibrant(c *ui.Context) {
 func WindowHeader(c *ui.Context, title string, onClose func()) ui.Element {
 	header := ui.Row(c).FillWidth().Gap(SpaceM).Padding(0, 4, 0, 4).AlignItems(ui.Center)
 	header.Children(func() {
-		components.Text(c, title).FontSize(15).Bold()
+		components.Text(c, title).FontSize(FontCard).Bold()
 		ui.Spacer(c)
 		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(onClose)
 	})
