@@ -29,7 +29,7 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.4.0"
+const appVersion = "0.4.1"
 
 type application struct {
 	preferences      config.Preferences

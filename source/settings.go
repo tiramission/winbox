@@ -79,10 +79,14 @@ func (a *application) settingsSidebar(c *ui.Context) {
 		ui.Box(c).Height(6)
 		for i, title := range settingsCategories {
 			index := i
-			row := ui.Row(c).FillWidth().Padding(design.SpaceS, 6).Radius(design.RadiusControl).OnClick(func() {
+			selectCategory := func() {
 				a.settingsCategory = index
 				a.settingsQuery = ""
-			})
+			}
+			row := ui.Row(c).FillWidth().Padding(design.SpaceS, 6).Radius(design.RadiusControl)
+			row.Focusable().Role(ui.RoleButton).Label(title).OnClick(selectCategory)
+			row.OnShortcut(0, ui.KeyEnter, selectCategory)
+			row.OnShortcut(0, ui.KeySpace, selectCategory)
 			if index == a.settingsCategory && a.settingsQuery == "" {
 				row.Background(t.Text.Alpha(0.07))
 			} else if row.Hovered() {

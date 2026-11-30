@@ -1,7 +1,7 @@
 {
   "name": "WinBox",
   "identifier": "io.github.tiramission.winbox",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "icon": "assets/icon.png",
   "out": "../dist",
   "updates": {
