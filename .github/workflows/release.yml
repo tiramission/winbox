@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: source/go.mod
+          cache-dependency-path: source/go.sum
+
+      - name: Check tag against mygo.json
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = (Get-Content -Raw source/mygo.json | ConvertFrom-Json).version
+          if ($tag -ne "v$version") {
+            throw "Tag $tag does not match mygo.json version $version"
+          }
+          "Building WinBox $version"
+
+      - name: Extract release notes
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw source/mygo.json | ConvertFrom-Json).version
+          $text = Get-Content -Raw CHANGELOG.md
+          $pattern = '(?ms)^##\s+\[?' + [regex]::Escape($version) + '\]?[^\r\n]*\r?\n(.*?)(?=\r?\n##\s+|\z)'
+          $match = [regex]::Match($text, $pattern)
+          if (-not $match.Success) {
+            throw "CHANGELOG.md has no section for $version"
+          }
+          Set-Content -Path release-notes.md -Value $match.Groups[1].Value.Trim() -Encoding utf8
+
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $repo = "${{ github.repository }}"
+          $version = (Get-Content -Raw source/mygo.json | ConvertFrom-Json).version
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $repo --draft --verify-tag --title "WinBox $version" --notes-file release-notes.md
+          } else {
+            gh release edit $tag --repo $repo --notes-file release-notes.md
+          }
+
+      - name: Build, sign updates, and upload
+        working-directory: source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          CGO_ENABLED: "0"
+          GOFLAGS: "-tags=mygo_nowebview"
+        run: go tool mygo build -platform windows/amd64 -upload
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ github.ref_name }}" --repo "${{ github.repository }}" --draft=false

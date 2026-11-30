@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: source/go.mod
+          cache-dependency-path: source/go.sum
+
+      - name: Test
+        working-directory: source
+        env:
+          GOFLAGS: "-tags=mygo_nowebview"
+        run: go test ./...
+
+      - name: Vet
+        working-directory: source
+        env:
+          GOFLAGS: "-tags=mygo_nowebview"
+        run: go tool mygo vet .
+
+      - name: Build
+        working-directory: source
+        env:
+          CGO_ENABLED: "0"
+          GOFLAGS: "-tags=mygo_nowebview"
+        run: go tool mygo build -platform windows/amd64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winbox-windows-amd64
+          path: |
+            dist/windows-amd64/WinBox.exe
+            dist/windows-amd64/winbox-setup-*.exe

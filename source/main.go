@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/theme"
@@ -47,6 +49,7 @@ func main() {
 		a.startupProblem = "无法读取设置：" + err.Error()
 	}
 	mygo.App.SetName("WinBox")
+	mygo.Use(native.New(updater.Options{}))
 	mygo.App.OnWindowAllClosed(func() {})
 	var startupErr error
 	mygo.App.WhenReady(func() {
@@ -105,6 +108,8 @@ func (a *application) start() error {
 		{Type: "separator"},
 		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
 		{Label: "关于 WinBox", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
+		{Type: "separator"},
+		updater.MenuItem(),
 		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox", Icon: trayImage, ToolTip: "WinBox", Menu: menu})
