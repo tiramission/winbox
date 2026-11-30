@@ -124,7 +124,7 @@ section{margin-top:40px}
 h2{font-size:17px;margin:0 0 4px;padding-bottom:8px;border-bottom:1px solid #deded5}
 .desc{margin:8px 0 16px;font-size:13px;color:#72726a}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
-figure{margin:0;background:#fff;border:1px solid #deded5;border-radius:10px;overflow:hidden}
+figure{margin:0;background:#fff;border:1px solid #deded5;border-radius:10px;overflow:hidden;align-self:start}
 img{display:block;width:100%;height:auto}
 figcaption{padding:8px 12px;font-size:12px;color:#72726a;border-top:1px solid #efece7}
 @media (prefers-color-scheme:dark){
