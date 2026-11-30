@@ -15,10 +15,13 @@ type Feature struct {
 
 // Preferences is everything WinBox keeps between launches.
 type Preferences struct {
-	Startup   bool       `json:"startup"`
-	Welcome   bool       `json:"welcome"`
-	Magnifier bool       `json:"magnifier"`
-	Features  [2]Feature `json:"features"`
+	Startup        bool       `json:"startup"`
+	Welcome        bool       `json:"welcome"`
+	Magnifier      bool       `json:"magnifier"`
+	AutoUpdate     bool       `json:"autoUpdate"`
+	SkippedVersion string     `json:"skippedVersion"`
+	LastCheck      int64      `json:"lastCheck"`
+	Features       [2]Feature `json:"features"`
 }
 
 // DefaultFeatures are the shortcuts WinBox ships with.
@@ -27,7 +30,7 @@ var DefaultFeatures = [2]Feature{{Enabled: true, Key: "Alt+Space"}, {Enabled: tr
 // Load reads preferences, falling back to the defaults for a fresh install or
 // an unreadable file.
 func Load(path string) (Preferences, error) {
-	defaults := Preferences{Features: DefaultFeatures, Magnifier: true}
+	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults, nil

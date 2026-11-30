@@ -10,12 +10,14 @@ import (
 	"github.com/oneo-me/onevra/source/theme"
 
 	"github.com/tiramission/winbox/source/internal/config"
+	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
 func (a *application) showSettings() {
 	if a.settings == nil {
 		a.settings = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 设置", Width: 560, Height: 660, MinWidth: 520, MinHeight: 560, Content: ui.View(a.settingsView)})
+		design.FadeIn(a.settings)
 		a.settings.OnClosed(func() { a.settings = nil; a.recording = 0 })
 		a.settings.OnBlur(func() { a.recording = 0 })
 	}
@@ -43,54 +45,60 @@ func (a *application) settingsView(c *ui.Context) {
 	})
 	root.Children(func() {
 		ui.Row(c).Gap(10).Children(func() {
-			components.Text(c, "设置").FontSize(18).Bold()
+			design.PageTitle(c, "设置")
 			ui.Spacer(c)
 			components.Button(c, "恢复全部默认", components.ButtonGhost).OnClick(a.resetAll)
 		})
-
-		settingsCard(c, "常规", "登录 Windows 后自动启动。", func() {
-			settingSwitch(c, a.preferences.Startup, "开机启动", a.updateStartup)
-		})
-
-		for i, title := range []string{"快速运行", "截图贴图"} {
-			index := i
-			settingsCard(c, title, featureHint(i), func() {
-				entry := a.preferences.Features[index]
-				ui.Row(c).Gap(10).Children(func() {
-					settingSwitch(c, entry.Enabled, "启用", func(enabled bool) {
-						entry.Enabled = enabled
-						a.updateFeature(index, entry)
-					})
-					ui.Spacer(c)
-					label := entry.Key
-					if a.recording == index+1 {
-						label = "按下组合键…"
-					}
-					components.Button(c, label, components.ButtonSecondary).Label("快捷键，点击后按下新组合").OnClick(func() { a.recording = index + 1 })
-					components.Button(c, "恢复默认", components.ButtonGhost).OnClick(func() { a.resetFeature(index) })
+		components.ScrollView(c, components.ScrollViewOptions{}).Fill().Children(func() {
+			ui.Column(c).FillWidth().Gap(14).Padding(0, 0, 6, 0).Children(func() {
+				design.Card(c, "常规", "登录 Windows 后自动启动。", func() {
+					settingSwitch(c, a.preferences.Startup, "开机启动", a.updateStartup)
 				})
-				if index == 1 {
-					settingSwitch(c, a.preferences.Magnifier, "显示放大镜", a.updateMagnifier)
+				for i, title := range []string{"快速运行", "截图贴图"} {
+					index := i
+					design.Card(c, title, featureHint(i), func() {
+						entry := a.preferences.Features[index]
+						ui.Row(c).Gap(10).Children(func() {
+							settingSwitch(c, entry.Enabled, "启用", func(enabled bool) {
+								entry.Enabled = enabled
+								a.updateFeature(index, entry)
+							})
+							ui.Spacer(c)
+							label := entry.Key
+							if a.recording == index+1 {
+								label = "按下组合键…"
+							}
+							components.Button(c, label, components.ButtonSecondary).Label("快捷键，点击后按下新组合").OnClick(func() { a.recording = index + 1 })
+							components.Button(c, "恢复默认", components.ButtonGhost).OnClick(func() { a.resetFeature(index) })
+						})
+						if index == 1 {
+							settingSwitch(c, a.preferences.Magnifier, "显示放大镜", a.updateMagnifier)
+						}
+						if a.problems[index] != "" {
+							components.Text(c, a.problems[index]).FontSize(11).TextColor(t.Danger).Wrap()
+						}
+					})
 				}
-				if a.problems[index] != "" {
-					components.Text(c, a.problems[index]).FontSize(11).TextColor(t.Danger).Wrap()
+				design.Card(c, "关于", "WinBox "+appVersion+" · 纯 Go 与 Onevra", func() {
+					ui.Row(c).Gap(design.SpaceM).Children(func() {
+						settingSwitch(c, a.preferences.AutoUpdate, "自动检查更新", a.updateAutoUpdate)
+						ui.Spacer(c)
+						components.Button(c, "检查更新…", components.ButtonSecondary).OnClick(func() { a.checkUpdates(true) })
+					})
+					components.Text(c, lastCheckLabel(a.preferences.LastCheck)).FontSize(design.FontHint).TextColor(t.TextMuted)
+					for i, title := range []string{"快速运行", "截图贴图"} {
+						ui.Row(c).Gap(8).Children(func() {
+							components.Text(c, title).FontSize(12).TextColor(t.TextMuted)
+							ui.Spacer(c)
+							components.Text(c, a.preferences.Features[i].Key).FontSize(12)
+						})
+					}
+				})
+				if a.startupProblem != "" {
+					components.Text(c, a.startupProblem).FontSize(11).TextColor(t.Danger).Wrap()
 				}
 			})
-		}
-
-		settingsCard(c, "关于", "WinBox "+appVersion+" · 纯 Go 与 Onevra", func() {
-			for i, title := range []string{"快速运行", "截图贴图"} {
-				ui.Row(c).Gap(8).Children(func() {
-					components.Text(c, title).FontSize(12).TextColor(t.TextMuted)
-					ui.Spacer(c)
-					components.Text(c, a.preferences.Features[i].Key).FontSize(12)
-				})
-			}
 		})
-
-		if a.startupProblem != "" {
-			components.Text(c, a.startupProblem).FontSize(11).TextColor(t.Danger).Wrap()
-		}
 	})
 	if a.toastMessage != "" {
 		c.AddToast(ui.Toast{Title: a.toastMessage, Type: a.toastKind})
@@ -104,17 +112,6 @@ func featureHint(index int) string {
 		return "按快捷键搜索应用、网址或本地路径。"
 	}
 	return "按快捷键框选屏幕，复制或贴到窗口上方。"
-}
-
-func settingsCard(c *ui.Context, title, description string, body func()) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(10).Padding(16).Background(t.Surface).BorderWidth(1).BorderColor(t.Border).Radius(10).Children(func() {
-		components.Text(c, title).FontSize(14).Bold()
-		if description != "" {
-			components.Text(c, description).FontSize(11).TextColor(t.TextMuted).Wrap()
-		}
-		body()
-	})
 }
 
 func settingSwitch(c *ui.Context, enabled bool, label string, update func(bool)) {

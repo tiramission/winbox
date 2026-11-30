@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -185,5 +186,44 @@ func TestLaunchAction(t *testing.T) {
 		if got := launchAction(tc.args); got != tc.want {
 			t.Errorf("launchAction(%v) = %q, want %q", tc.args, got, tc.want)
 		}
+	}
+}
+
+func TestShouldAutoCheck(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	cases := []struct {
+		name string
+		pref config.Preferences
+		want bool
+	}{
+		{"disabled", config.Preferences{AutoUpdate: false}, false},
+		{"first run", config.Preferences{AutoUpdate: true}, true},
+		{"recent", config.Preferences{AutoUpdate: true, LastCheck: now.Add(-23 * time.Hour).Unix()}, false},
+		{"due", config.Preferences{AutoUpdate: true, LastCheck: now.Add(-25 * time.Hour).Unix()}, true},
+	}
+	for _, tc := range cases {
+		if got := shouldAutoCheck(tc.pref, now); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestFormatBytes(t *testing.T) {
+	cases := map[int64]string{999: "999 B", 1536: "1.5 KB", 5 << 20: "5.0 MB"}
+	for in, want := range cases {
+		if got := formatBytes(in); got != want {
+			t.Errorf("formatBytes(%d) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestUpdatePhasesRender(t *testing.T) {
+	for _, phase := range []updatePhase{updateIdle, updateChecking, updateLatest, updateAvailable, updateDownloading, updateReady, updateFailed} {
+		a := application{update: updateState{phase: phase, version: "9.9.9", notes: "- 修复问题", problem: "网络错误"}}
+		tt := ui.NewTester(a.updateView, 560, 640)
+		tt.SetDark(false)
+		tt.Frame()
+		tt.SetDark(true)
+		tt.Frame()
 	}
 }

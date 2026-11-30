@@ -147,7 +147,8 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			sx = max(0, min(sx, float32(f.bounds.Dx())-sample))
 			sy = max(0, min(sy, float32(f.bounds.Dy())-sample))
 			p.ImageRegion(f.picture, ui.Rect{X: sx, Y: sy, W: sample, H: sample}, ui.Rect{X: mx, Y: my, W: view, H: view}, ui.ImageOptions{})
-			p.Stroke(ui.Rect{X: mx, Y: my, W: view, H: view}, accent, 2, 1)
+			p.Shadow(ui.Rect{X: mx, Y: my, W: view, H: view}, 8, 0, 2, 6, 0, ui.Color{A: 70})
+			p.Stroke(ui.Rect{X: mx, Y: my, W: view, H: view}, accent, 8, 1)
 			p.Fill(ui.Rect{X: mx + view/2, Y: my + 8, W: 1, H: view - 16}, guideColor(accent), 0)
 			p.Fill(ui.Rect{X: mx + 8, Y: my + view/2, W: view - 16, H: 1}, guideColor(accent), 0)
 		}
@@ -162,7 +163,8 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			}
 			bx = max(r.X+4, min(bx, r.X+r.W-boxW-4))
 			by = max(r.Y+4, min(by, r.Y+r.H-boxH-4))
-			p.Fill(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, ui.Color{R: 24, G: 22, B: 20, A: 225}, 6)
+			p.Shadow(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, 8, 0, 2, 6, 0, ui.Color{A: 70})
+			p.Fill(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, ui.Color{R: 24, G: 22, B: 20, A: 225}, 8)
 			p.Text(bx+7, by+4, label, labelSize, ui.Color{R: 255, G: 255, B: 255, A: 255})
 		}
 	}).HandleInput(func(ev ui.InputEvent) bool {
@@ -226,7 +228,7 @@ func (c *capture) showActions(s *selection, at image.Point) {
 			ctx.OnShortcut(0, step.key, func() { c.nudge(s, step.dx, step.dy, false) })
 			ctx.OnShortcut(ui.Shift, step.key, func() { c.nudge(s, step.dx, step.dy, true) })
 		}
-		ui.Column(ctx).Fill().Padding(12).Gap(8).Children(func() {
+		ui.Column(ctx).Fill().Padding(10).Gap(8).Children(func() {
 			ui.Row(ctx).Gap(8).Children(func() {
 				components.Button(ctx, "复制", components.ButtonSecondary).OnClick(func() { c.copy(s) })
 				components.Button(ctx, "贴图", components.ButtonPrimary).OnClick(func() { c.pin(s) })

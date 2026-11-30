@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	_ "embed"
 	"errors"
+	"image/png"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/theme"
@@ -21,7 +24,10 @@ import (
 //go:embed assets/tray.png
 var trayImage []byte
 
-const appVersion = "0.2.1"
+//go:embed assets/icon.png
+var appIcon []byte
+
+const appVersion = "0.3.0"
 
 type application struct {
 	preferences    config.Preferences
@@ -37,6 +43,10 @@ type application struct {
 	toastKind      string
 	launcher       launcher
 	screen         capture
+	update         updateState
+	pending        *mygo.Update
+	updateWindow   *mygo.Window
+	updateCancel   context.CancelFunc
 }
 
 func main() {
@@ -53,7 +63,6 @@ func main() {
 	if err != nil {
 		a.startupProblem = "无法读取设置：" + err.Error()
 	}
-	mygo.Use(native.New(updater.Options{}))
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
 		mygo.RunOnMain(func() {
@@ -75,6 +84,12 @@ func main() {
 		a.runAction(action)
 		if action == actionNone && !a.preferences.Welcome {
 			a.showGuide()
+		}
+		if shouldAutoCheck(a.preferences, time.Now()) {
+			go func() {
+				time.Sleep(3 * time.Second)
+				mygo.RunOnMain(func() { a.checkUpdates(false) })
+			}()
 		}
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
@@ -141,7 +156,7 @@ func (a *application) start() error {
 		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
 		{Label: "关于 WinBox", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
 		{Type: "separator"},
-		updater.MenuItem(),
+		{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkUpdates(true) }},
 		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox", Icon: trayImage, ToolTip: "WinBox", Menu: menu})
@@ -188,4 +203,18 @@ func (a *application) reportCaptureError(err error) {
 		theme.Apply(c)
 		ui.Column(c).Fill().Padding(20).Children(func() { components.Text(c, "无法捕获桌面。"+err.Error()).Wrap() })
 	})})
+}
+
+var appIconOnce sync.Once
+var appIconValue *ui.Bitmap
+
+// appIconBitmap decodes the embedded application icon once.
+func appIconBitmap() *ui.Bitmap {
+	appIconOnce.Do(func() {
+		img, err := png.Decode(bytes.NewReader(appIcon))
+		if err == nil {
+			appIconValue = ui.NewBitmap(img)
+		}
+	})
+	return appIconValue
 }

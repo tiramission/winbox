@@ -15,6 +15,7 @@ import (
 	"github.com/oneo-me/onevra/source/theme"
 
 	"github.com/tiramission/winbox/source/internal/config"
+	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/winapi"
 	"golang.org/x/sys/windows"
 )
@@ -86,6 +87,7 @@ func (l *launcher) createWindow() {
 	})
 	l.window.OnClosed(func() { l.window = nil })
 	winapi.RoundWindow(l.window.NativeHandle())
+	design.FadeIn(l.window)
 	winapi.TrimCaption(l.window.NativeHandle())
 }
 
@@ -190,7 +192,7 @@ func (l *launcher) itemIcon(c *ui.Context, item target) ui.Element {
 			bitmap = ui.NewBitmap(item.Icon)
 			l.icons[item.Path] = bitmap
 		}
-		return components.Image(c, bitmap).Size(16, 16)
+		return components.Image(c, bitmap).Size(18, 18)
 	}
 	return components.Icon(c, iconFor(item.Kind)).Size(16, 16).TextColor(c.Theme().TextMuted)
 }
@@ -253,20 +255,27 @@ func (l *launcher) view(c *ui.Context) {
 		} else {
 			components.List(c, &l.list, len(l.results), func(i int) {
 				item := l.results[i]
-				ui.Row(c).FillWidth().Gap(10).Padding(8).Children(func() {
-					l.itemIcon(c, item)
+				row := ui.Row(c).FillWidth().Gap(design.SpaceM).Padding(design.SpaceS + 2).Radius(design.RadiusControl)
+				if i != l.selected && row.Hovered() {
+					row.Background(t.Text.Alpha(0.05))
+				}
+				row.Children(func() {
+					tile := ui.Box(c).Size(28, 28).Radius(design.RadiusControl).Center().Background(t.Text.Alpha(0.06))
+					tile.Children(func() {
+						l.itemIcon(c, item)
+					})
 					ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-						components.Text(c, item.Name).SingleLine().Ellipsis("…")
-						components.Text(c, detailFor(item)).FontSize(11).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+						components.Text(c, item.Name).FontSize(design.FontBody).SingleLine().Ellipsis("…")
+						components.Text(c, detailFor(item)).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 					})
 					ui.Spacer(c)
 					if i == l.selected {
-						components.Text(c, "↵").FontSize(12).TextColor(t.TextMuted)
+						design.Keycap(c, "↵")
 					}
 				})
 			}).Fill()
 		}
-		ui.Row(c).Gap(14).Padding(4, 2, 4, 2).Children(func() {
+		ui.Row(c).Gap(design.SpaceL).Padding(design.SpaceXS, 2, design.SpaceXS, 2).Children(func() {
 			l.hint(c, "↑↓", "选择")
 			l.hint(c, "Enter", "打开")
 			l.hint(c, "Esc", "关闭")
@@ -276,25 +285,21 @@ func (l *launcher) view(c *ui.Context) {
 
 func (l *launcher) hint(c *ui.Context, key, label string) {
 	t := c.Theme()
-	ui.Row(c).Gap(4).Children(func() {
-		components.Text(c, key).FontSize(11).TextColor(t.TextMuted)
-		components.Text(c, label).FontSize(11).TextColor(t.TextMuted)
+	ui.Row(c).Gap(design.SpaceXS).Children(func() {
+		design.Keycap(c, key)
+		components.Text(c, label).FontSize(design.FontHint).TextColor(t.TextMuted)
 	})
 }
 
 func (l *launcher) emptyState(c *ui.Context) {
-	t := c.Theme()
-	message, sub := "输入应用名称开始搜索", "也可以粘贴网址或本地路径"
-	if l.query != "" {
-		message, sub = "没有找到「"+l.query+"」", "换个关键词，或直接输入完整路径"
-		if l.loading {
-			message, sub = "正在读取开始菜单…", "很快就好"
-		}
+	message, hint := "输入应用名称开始搜索", "也可以粘贴网址或本地路径"
+	switch {
+	case l.loading && l.query != "":
+		message, hint = "正在读取开始菜单…", "很快就好"
+	case l.query != "":
+		message, hint = "没有找到「"+l.query+"」", "换个关键词，或直接输入完整路径"
 	}
-	ui.Column(c).Fill().Center().Gap(4).Children(func() {
-		components.Text(c, message).FontSize(13).TextColor(t.Text)
-		components.Text(c, sub).FontSize(11).TextColor(t.TextMuted)
-	})
+	design.StateBlock(c, lucide.Search, message, hint)
 }
 
 func (l *launcher) move(delta int) {
