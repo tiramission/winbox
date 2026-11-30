@@ -32,14 +32,15 @@ var LimitChoices = []int{5, 8, 12}
 
 // Preferences is everything WinBox keeps between launches.
 type Preferences struct {
-	Startup        bool          `json:"startup"`
-	Welcome        bool          `json:"welcome"`
-	Magnifier      bool          `json:"magnifier"`
-	AutoUpdate     bool          `json:"autoUpdate"`
-	SkippedVersion string        `json:"skippedVersion"`
-	LastCheck      int64         `json:"lastCheck"`
-	Search         SearchOptions `json:"search"`
-	Features       [2]Feature    `json:"features"`
+	Startup           bool          `json:"startup"`
+	Welcome           bool          `json:"welcome"`
+	Magnifier         bool          `json:"magnifier"`
+	AutoUpdate        bool          `json:"autoUpdate"`
+	HideResultDetails bool          `json:"hideResultDetails,omitempty"`
+	SkippedVersion    string        `json:"skippedVersion"`
+	LastCheck         int64         `json:"lastCheck"`
+	Search            SearchOptions `json:"search"`
+	Features          [2]Feature    `json:"features"`
 }
 
 // DefaultFeatures are the shortcuts WinBox ships with.

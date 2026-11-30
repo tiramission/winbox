@@ -86,7 +86,6 @@ func (a *application) checkUpdates(manual bool) {
 			if manual || (a.update.phase == updateAvailable && found != nil && found.Version != a.preferences.SkippedVersion) {
 				a.showUpdateWindow()
 			}
-			a.resizeUpdateWindow()
 			a.syncTray()
 			if a.updateWindow != nil {
 				a.updateWindow.Invalidate()
@@ -131,7 +130,6 @@ func (a *application) installUpdate() {
 			default:
 				a.update.phase = updateReady
 			}
-			a.resizeUpdateWindow()
 			a.syncTray()
 			if a.updateWindow != nil {
 				a.updateWindow.Invalidate()
@@ -160,9 +158,11 @@ func (a *application) closeUpdateWindow() {
 
 func (a *application) showUpdateWindow() {
 	if a.updateWindow == nil {
-		width, height := updateWindowSize(updateIdle)
 		a.updateWindow = mygo.NewWindow(mygo.WindowOptions{
-			Title: "WinBox 更新", Width: width, Height: height,
+			Title: "WinBox 更新",
+			Width: updateWindowWidth, Height: updateWindowHeight,
+			MinWidth: updateWindowWidth, MinHeight: updateWindowHeight,
+			MaxWidth: updateWindowWidth, MaxHeight: updateWindowHeight,
 			Frameless: true, SkipTaskbar: true, Hidden: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
 			Content: ui.View(a.updateView),
 		})
@@ -171,7 +171,6 @@ func (a *application) showUpdateWindow() {
 		winapi.TrimCaption(a.updateWindow.NativeHandle())
 		design.FadeIn(a.updateWindow)
 	}
-	a.resizeUpdateWindow()
 	a.updateWindow.Show()
 	a.updateWindow.Focus()
 	a.updateWindow.Invalidate()
@@ -183,24 +182,25 @@ func (a *application) updateView(c *ui.Context) {
 	root := ui.Column(c).Fill().Padding(design.SpaceL).Gap(design.SpaceM)
 	root.Children(func() {
 		a.updateHeader(c)
-		switch a.update.phase {
-		case updateChecking:
-			design.StateBlock(c, lucide.RefreshCw, "正在检查更新…", "当前版本 "+appVersion)
-		case updateLatest:
-			design.StateBlock(c, lucide.Check, "已是最新版本", "当前版本 "+appVersion+checkedSuffix(a.update.checkedAt))
-		case updateFailed:
-			design.StateBlock(c, lucide.TriangleAlert, "检查更新失败", a.update.problem)
-		case updateAvailable:
-			a.updateDetails(c)
-		case updateDownloading:
-			a.updateProgress(c)
-		case updateReady:
-			a.updateReadyView(c)
-		default:
-			design.StateBlock(c, lucide.RefreshCw, "准备检查更新", "当前版本 "+appVersion)
-		}
-		ui.Spacer(c)
-		ui.Row(c).FillWidth().Gap(design.SpaceS).Children(func() {
+		ui.Column(c).FillWidth().Grow(1).Shrink(1).MinHeight(0).Children(func() {
+			switch a.update.phase {
+			case updateChecking:
+				a.updateState(c, lucide.RefreshCw, "正在检查更新…", "当前版本 "+appVersion)
+			case updateLatest:
+				a.updateState(c, lucide.Check, "已是最新版本", "当前版本 "+appVersion+checkedSuffix(a.update.checkedAt))
+			case updateFailed:
+				a.updateState(c, lucide.TriangleAlert, "检查更新失败", a.update.problem)
+			case updateAvailable:
+				a.updateDetails(c)
+			case updateDownloading:
+				a.updateProgress(c)
+			case updateReady:
+				a.updateReadyView(c)
+			default:
+				a.updateState(c, lucide.RefreshCw, "准备检查更新", "当前版本 "+appVersion)
+			}
+		})
+		ui.Row(c).FillWidth().Shrink(0).Gap(design.SpaceS).Children(func() {
 			ui.Spacer(c)
 			switch a.update.phase {
 			case updateAvailable:
@@ -226,6 +226,18 @@ func (a *application) updateView(c *ui.Context) {
 	})
 }
 
+// updateState centers the short status states in the same content area used by
+// release notes and download progress. Long error details wrap within the
+// dialog instead of forcing the window to grow.
+func (a *application) updateState(c *ui.Context, icon func() *ui.SVG, title, hint string) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
+		components.Icon(c, icon).Size(22, 22).TextColor(t.TextMuted)
+		components.Text(c, title).FontSize(design.FontBody).TextColor(t.Text)
+		components.Text(c, hint).FontSize(design.FontHint).TextColor(t.TextMuted).Wrap()
+	})
+}
+
 // updateHeader draws the product icon, the title and the version badge, so the
 // window reads as part of WinBox rather than a bare dialog.
 func (a *application) updateHeader(c *ui.Context) {
@@ -246,13 +258,15 @@ func (a *application) updateHeader(c *ui.Context) {
 
 func (a *application) updateDetails(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-		components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontBody).Bold()
-		components.Text(c, "当前 "+appVersion).FontSize(design.FontHint).TextColor(t.TextMuted)
-	})
-	components.Text(c, "发行说明").FontSize(design.FontHint).TextColor(t.TextMuted)
-	components.ScrollView(c, components.ScrollViewOptions{}).Height(330).Children(func() {
-		markdown.View(c, a.update.notes, nil)
+	ui.Column(c).FillWidth().FillHeight().Gap(design.SpaceS).Children(func() {
+		ui.Row(c).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
+			components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontBody).Bold()
+			components.Text(c, "当前 "+appVersion).FontSize(design.FontHint).TextColor(t.TextMuted)
+		})
+		components.Text(c, "发行说明").FontSize(design.FontHint).TextColor(t.TextMuted)
+		components.ScrollView(c, components.ScrollViewOptions{}).Grow(1).Shrink(1).MinHeight(0).Children(func() {
+			markdown.View(c, a.update.notes, nil)
+		})
 	})
 }
 
@@ -262,15 +276,22 @@ func (a *application) updateProgress(c *ui.Context) {
 	if a.update.size > 0 {
 		value = float64(a.update.downloaded) / float64(a.update.size)
 	}
-	design.StateBlock(c, lucide.Download, "正在下载 v"+a.update.version, formatBytes(a.update.downloaded)+" / "+formatBytes(a.update.size))
-	components.Progress(c, value)
-	components.Text(c, "下载完成后可以立即重启升级").FontSize(design.FontHint).TextColor(t.TextMuted)
+	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
+		components.Icon(c, lucide.Download()).Size(22, 22).TextColor(t.TextMuted)
+		components.Text(c, "正在下载 v"+a.update.version).FontSize(design.FontBody).TextColor(t.Text)
+		components.Text(c, formatBytes(a.update.downloaded)+" / "+formatBytes(a.update.size)).FontSize(design.FontHint).TextColor(t.TextMuted)
+		components.Progress(c, value).FillWidth()
+		components.Text(c, "下载完成后可以立即重启升级").FontSize(design.FontHint).TextColor(t.TextMuted)
+	})
 }
 
 func (a *application) updateReadyView(c *ui.Context) {
-	t := c.Theme()
-	design.StateBlock(c, lucide.Check, "更新已下载", "重启 WinBox 后完成升级")
-	components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontHint).TextColor(t.TextMuted)
+	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
+		components.Icon(c, lucide.Check()).Size(22, 22).TextColor(c.Theme().TextMuted)
+		components.Text(c, "更新已下载").FontSize(design.FontBody).TextColor(c.Theme().Text)
+		components.Text(c, "重启 WinBox 后完成升级").FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
+		components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
+	})
 }
 
 func formatBytes(n int64) string {
@@ -312,26 +333,13 @@ func lastCheckLabel(unix int64) string {
 	return "上次检查：" + time.Unix(unix, 0).Format("2006-01-02 15:04")
 }
 
-// updateWindowSize keeps each phase's window as small as its content.
-func updateWindowSize(phase updatePhase) (int, int) {
-	switch phase {
-	case updateAvailable:
-		return 500, 560
-	case updateDownloading:
-		return 420, 280
-	case updateFailed:
-		return 420, 240
-	case updateReady:
-		return 380, 240
-	default:
-		return 380, 220
-	}
-}
+const (
+	updateWindowWidth  = 420
+	updateWindowHeight = 360
+)
 
-func (a *application) resizeUpdateWindow() {
-	if a.updateWindow == nil {
-		return
-	}
-	width, height := updateWindowSize(a.update.phase)
-	a.updateWindow.SetSize(width, height)
+// updateWindowSize returns the shared frame size. Keeping the phase argument
+// preserves the existing call sites while every phase uses the same window.
+func updateWindowSize(phase updatePhase) (int, int) {
+	return updateWindowWidth, updateWindowHeight
 }

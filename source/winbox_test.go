@@ -287,6 +287,7 @@ func TestSettingsContentFitsWindow(t *testing.T) {
 		}
 	}
 }
+
 // TestSettingsSearchReturnsToCategory keeps the search page and the pages
 // beside it in step: a query lists matches across categories, and picking a
 // category from the navigation leaves the search for that category's page.
@@ -501,11 +502,12 @@ func TestUpdatePhasesRender(t *testing.T) {
 	}
 }
 
-func TestUpdateWindowShrinksForSmallStates(t *testing.T) {
-	for _, phase := range []updatePhase{updateIdle, updateChecking, updateLatest, updateFailed, updateDownloading, updateReady} {
-		width, height := updateWindowSize(phase)
-		if width > 460 || height > 300 {
-			t.Errorf("phase %d still opens at %d × %d", phase, width, height)
+func TestUpdateWindowSizeIsConsistentAcrossPhases(t *testing.T) {
+	width, height := updateWindowSize(updateIdle)
+	for _, phase := range []updatePhase{updateChecking, updateLatest, updateAvailable, updateDownloading, updateReady, updateFailed} {
+		phaseWidth, phaseHeight := updateWindowSize(phase)
+		if phaseWidth != width || phaseHeight != height {
+			t.Errorf("phase %d opens at %d × %d, want shared size %d × %d", phase, phaseWidth, phaseHeight, width, height)
 		}
 	}
 }

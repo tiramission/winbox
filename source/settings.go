@@ -284,6 +284,12 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 						})
 					}},
 			}},
+			{ID: "application", Title: "应用", Items: []components.SettingsItem{
+				{ID: "quit", Title: "退出 WinBox", Description: "关闭窗口并退出托盘程序", Keywords: []string{"退出", "关闭程序", "quit", "exit"},
+					Build: func(c *ui.Context) {
+						components.Button(c, "退出程序", components.ButtonSecondary).OnClick(func() { mygo.App.Quit() })
+					}},
+			}},
 		}},
 		{ID: categoryLauncher, Title: "快速运行", Icon: lucide.Search(), Groups: []components.SettingsGroup{
 			{ID: "launcher", Title: "", Items: []components.SettingsItem{
@@ -337,6 +343,10 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			{ID: "results", Title: "结果", Items: []components.SettingsItem{
 				{ID: "limit", Title: "结果数量", Description: "搜索窗口最多显示几条", Keywords: []string{"结果", "数量", "条数"},
 					Build: func(c *ui.Context) { a.limitSelect(c) }},
+				{ID: "details", Title: "结果详情", Description: "在每条搜索结果下方显示其所在路径", Keywords: []string{"详情", "副标题", "路径", "位置"},
+					Build: func(c *ui.Context) {
+						a.settingSwitch(c, !a.preferences.HideResultDetails, "显示结果详情", a.updateResultDetails)
+					}},
 				{ID: "refresh", Title: "应用列表", Description: a.cacheLabel(), Keywords: []string{"刷新", "索引", "应用列表", "缓存"},
 					Build: func(c *ui.Context) {
 						components.Button(c, "刷新", components.ButtonSecondary).Label("刷新应用列表").OnClick(func() {
@@ -449,6 +459,27 @@ func (a *application) applySearch(next config.Preferences) {
 	a.toastMessage, a.toastKind = "设置已保存", "success"
 	if a.settings != nil {
 		a.settings.Invalidate()
+	}
+}
+
+func (a *application) updateResultDetails(show bool) {
+	if show == !a.preferences.HideResultDetails {
+		return
+	}
+	next := a.preferences
+	next.HideResultDetails = !show
+	if err := config.Save(a.path, next); err != nil {
+		a.toastMessage, a.toastKind = "无法保存设置："+err.Error(), "danger"
+		return
+	}
+	a.preferences = next
+	a.launcher.preferences = &a.preferences
+	a.toastMessage, a.toastKind = "设置已保存", "success"
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+	if a.launcher.window != nil {
+		a.launcher.window.Invalidate()
 	}
 }
 

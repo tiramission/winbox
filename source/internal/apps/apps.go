@@ -20,18 +20,23 @@ import (
 
 // Kinds of launch targets.
 const (
-	KindApp  = "app"
-	KindURL  = "url"
-	KindPath = "path"
-	KindUWP  = "uwp"
+	KindApp               = "app"
+	KindURL               = "url"
+	KindPath              = "path"
+	KindUWP               = "uwp"
+	startAppsCacheVersion = 2
 )
 
 // Target is something the launcher can open.
 type Target struct {
 	Name, Path, Kind string
-	Icon             *image.RGBA
-	Pinyin           string
-	Initials         string
+	// DetailPath is the user-facing location shown in launcher result details.
+	// Packaged apps keep Path as their shell activation ID and use their package
+	// install location here instead.
+	DetailPath string
+	Icon       *image.RGBA
+	Pinyin     string
+	Initials   string
 }
 
 // Installed lists Start Menu shortcuts, or nothing when the source is off.
@@ -67,8 +72,9 @@ func Installed(includeStartMenu bool) []Target {
 }
 
 type startApp struct {
-	Name  string `json:"Name"`
-	AppID string `json:"AppID"`
+	Name            string `json:"Name"`
+	AppID           string `json:"AppID"`
+	InstallLocation string `json:"InstallLocation"`
 }
 
 // Cache describes the packaged-app list kept between launches, so a launcher
@@ -80,6 +86,7 @@ type Cache struct {
 }
 
 type startAppCache struct {
+	Version   int        `json:"version"`
 	FetchedAt int64      `json:"fetchedAt"`
 	Apps      []startApp `json:"apps"`
 }
@@ -108,7 +115,12 @@ func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
 			continue
 		}
 		names[key] = true
-		entries = append(entries, Target{Name: app.Name, Path: "shell:AppsFolder\\" + app.AppID, Kind: KindUWP})
+		entries = append(entries, Target{
+			Name:       app.Name,
+			Path:       "shell:AppsFolder\\" + app.AppID,
+			Kind:       KindUWP,
+			DetailPath: app.InstallLocation,
+		})
 	}
 	return entries
 }
@@ -130,7 +142,7 @@ func packagedApps(cache Cache) []startApp {
 			_ = json.Unmarshal(data, &saved)
 		}
 	}
-	if !cache.Refresh && saved.Apps != nil && time.Since(time.Unix(saved.FetchedAt, 0)) < cache.MaxAge {
+	if !cache.Refresh && saved.Version == startAppsCacheVersion && saved.Apps != nil && time.Since(time.Unix(saved.FetchedAt, 0)) < cache.MaxAge {
 		return saved.Apps
 	}
 	list, err := queryStartApps()
@@ -138,7 +150,7 @@ func packagedApps(cache Cache) []startApp {
 		return saved.Apps
 	}
 	if cache.Path != "" {
-		if data, err := json.Marshal(startAppCache{FetchedAt: time.Now().Unix(), Apps: list}); err == nil {
+		if data, err := json.Marshal(startAppCache{Version: startAppsCacheVersion, FetchedAt: time.Now().Unix(), Apps: list}); err == nil {
 			_ = os.MkdirAll(filepath.Dir(cache.Path), 0o700)
 			_ = os.WriteFile(cache.Path, data, 0o600)
 		}
@@ -147,7 +159,17 @@ func packagedApps(cache Cache) []startApp {
 }
 
 func queryStartApps() ([]startApp, error) {
-	command := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress")
+	script := strings.Join([]string{
+		"[Console]::OutputEncoding=[Text.Encoding]::UTF8",
+		"$packages = @{}",
+		"Get-AppxPackage | ForEach-Object { $packages[$_.PackageFamilyName] = $_.InstallLocation }",
+		"$apps = @(Get-StartApps | ForEach-Object {",
+		"    $family = $_.AppID.Split([char]33)[0]",
+		"    [PSCustomObject]@{ Name = $_.Name; AppID = $_.AppID; InstallLocation = $packages[$family] }",
+		"})",
+		"ConvertTo-Json -InputObject $apps -Compress",
+	}, "\n")
+	command := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 	command.SysProcAttr = winapi.HiddenProcess()
 	out, err := command.Output()
 	if err != nil {

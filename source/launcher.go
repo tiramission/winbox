@@ -2,9 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -23,17 +21,17 @@ import (
 // Layout constants of the launcher window. The height follows the number of
 // results, so an empty window stays as small as its content.
 const (
-	launcherPadding  = 12
-	launcherInput    = 40
-	launcherRow      = 44
-	launcherFooter   = 32
-	launcherGap      = 8
-	launcherEmpty    = 132
-	launcherMinH     = 156
-	launcherMaxH     = 480
-	launcherRecent   = 5
-	startAppsMaxAge  = 24 * time.Hour
-	startAppsFile    = "start-apps.json"
+	launcherPadding = 12
+	launcherInput   = 40
+	launcherRow     = 44
+	launcherFooter  = 32
+	launcherGap     = 8
+	launcherEmpty   = 132
+	launcherMinH    = 156
+	launcherMaxH    = 480
+	launcherRecent  = 5
+	startAppsMaxAge = 24 * time.Hour
+	startAppsFile   = "start-apps.json"
 )
 
 type launcher struct {
@@ -54,6 +52,8 @@ type launcher struct {
 	generation                int
 	icons                     map[string]*ui.Bitmap
 	preferences               *config.Preferences
+	onSettings                func()
+	onToggleDetails           func(show bool)
 }
 
 // refresh rebuilds the index for the current search sources. A newer request
@@ -237,6 +237,24 @@ func (l *launcher) dismiss() {
 	l.previous = 0
 }
 
+// openSettings hides the launcher without restoring the previous foreground
+// window, then transfers focus to the application's settings window.
+func (l *launcher) openSettings() {
+	if l.window != nil {
+		l.window.Hide()
+		l.previous = 0
+	}
+	if l.onSettings != nil {
+		l.onSettings()
+	}
+}
+
+func (l *launcher) toggleDetails() {
+	if l.onToggleDetails != nil {
+		l.onToggleDetails(l.preferences.HideResultDetails)
+	}
+}
+
 // clear resets the query and keeps the window open, so Esc first empties the
 // field and only closes on the second press.
 func (l *launcher) clear() {
@@ -319,33 +337,16 @@ func iconFor(kind string) func() *ui.SVG {
 
 func kindLabel(kind string) string {
 	switch kind {
+	case kindApp:
+		return "开始菜单"
 	case kindURL:
 		return "网址"
 	case kindPath:
 		return "路径"
 	case kindUWP:
-		return "应用"
+		return "UWP"
 	}
 	return "应用"
-}
-
-func detailFor(item target) string {
-	switch item.Kind {
-	case kindURL:
-		if u, err := url.Parse(item.Path); err == nil {
-			return u.Host
-		}
-		return "网址"
-	case kindPath:
-		return filepath.Dir(item.Path)
-	case kindUWP:
-		return "应用"
-	}
-	folder := filepath.Base(filepath.Dir(item.Path))
-	if folder == "" || folder == "." || folder == "\\" || strings.EqualFold(folder, item.Name) {
-		return "应用"
-	}
-	return "应用 · " + folder
 }
 
 func (l *launcher) view(c *ui.Context) {
@@ -364,6 +365,7 @@ func (l *launcher) view(c *ui.Context) {
 			if !input.Composing() {
 				l.input.OnShortcut(c, 0, ui.KeyDown, func() { l.move(1) })
 				l.input.OnShortcut(c, 0, ui.KeyUp, func() { l.move(-1) })
+				l.input.OnShortcut(c, ui.Ctrl, ui.KeyD, l.toggleDetails)
 				c.OnShortcut(0, ui.KeyEscape, func() {
 					if l.query != "" {
 						l.clear()
@@ -405,19 +407,31 @@ func (l *launcher) view(c *ui.Context) {
 					})
 					ui.Column(c).Gap(1).MinWidth(0).Children(func() {
 						components.Text(c, item.Name).FontSize(design.FontBody).SingleLine().Ellipsis("…")
-						components.Text(c, detailFor(item)).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+						if !l.preferences.HideResultDetails {
+							detail := item.Path
+							if item.Kind == kindUWP {
+								detail = item.DetailPath
+							}
+							if detail != "" {
+								path := components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+								components.Tooltip(c, path, detail)
+							}
+						}
 					})
 					ui.Spacer(c)
 					// The detail line already names an application, so the tag
 					// only marks the kinds a user cannot tell apart by sight.
-					if (i == l.selected || row.Hovered()) && item.Kind != kindApp && item.Kind != kindUWP {
+					if item.Kind == kindApp || item.Kind == kindUWP || i == l.selected || row.Hovered() {
 						design.Tag(c, kindLabel(item.Kind))
 					}
 				})
 			}).Fill()
 		}
-		ui.Row(c).FillWidth().Height(launcherFooter).Gap(design.SpaceL).Children(func() {
-			components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
+		ui.Row(c).FillWidth().Height(launcherFooter).Gap(design.SpaceL).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
+				components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
+				components.IconButton(c, lucide.Settings(), "打开 WinBox 设置", components.IconButtonCompact).OnClick(l.openSettings)
+			})
 			ui.Spacer(c)
 			l.hint(c, "↑↓", "选择")
 			l.hint(c, "Enter", "打开")
@@ -426,6 +440,11 @@ func (l *launcher) view(c *ui.Context) {
 			} else {
 				l.hint(c, "Esc", "关闭")
 			}
+			detailState := "开"
+			if l.preferences.HideResultDetails {
+				detailState = "关"
+			}
+			l.hint(c, "Ctrl+D", "详情 "+detailState)
 		})
 	})
 }
