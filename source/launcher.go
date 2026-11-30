@@ -344,7 +344,7 @@ func kindLabel(kind string) string {
 	case kindPath:
 		return "路径"
 	case kindUWP:
-		return "UWP"
+		return "打包应用"
 	}
 	return "应用"
 }
@@ -462,7 +462,7 @@ func (l *launcher) emptyState(c *ui.Context) {
 		ui.Column(c).Fill().Center().Gap(design.SpaceS).Children(func() {
 			components.Icon(c, lucide.SearchX).Size(22, 22).TextColor(c.Theme().TextMuted)
 			components.Text(c, "所有搜索源已关闭").FontSize(design.FontBody)
-			components.Text(c, "在设置里重新打开开始菜单、UWP、网址或路径").FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
+			components.Text(c, "在设置里重新打开开始菜单、打包应用、网址或路径").FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
 		})
 		return
 	}

@@ -155,7 +155,7 @@ func TestStartAppCacheFallsBackToStaleList(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"fetchedAt":`+itoa(fresh)+`,"apps":[{"Name":"Calculator","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A fresh cache answers without running PowerShell at all.
+	// A fresh cache answers without re-enumerating Windows app entries.
 	got := apps.MergeStartApps(nil, true, apps.Cache{Path: path, MaxAge: time.Hour})
 	if len(got) != 1 || got[0].Name != "Calculator" {
 		t.Fatalf("fresh cache not used: %v", got)

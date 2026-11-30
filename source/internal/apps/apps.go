@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,7 +23,7 @@ const (
 	KindURL               = "url"
 	KindPath              = "path"
 	KindUWP               = "uwp"
-	startAppsCacheVersion = 2
+	startAppsCacheVersion = 3
 )
 
 // Target is something the launcher can open.
@@ -78,7 +77,7 @@ type startApp struct {
 }
 
 // Cache describes the packaged-app list kept between launches, so a launcher
-// window opens without waiting for PowerShell.
+// window opens without waiting for the native package query.
 type Cache struct {
 	Path    string
 	MaxAge  time.Duration
@@ -92,7 +91,8 @@ type startAppCache struct {
 }
 
 // MergeStartApps adds packaged applications without a Start Menu shortcut.
-// The list comes from the cache when it is fresh, otherwise from Get-StartApps;
+// The list comes from the cache when it is fresh, otherwise from the Windows
+// Shell and AppModel APIs;
 // a failed query keeps the stale list instead of dropping every UWP result.
 func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
 	if !includeUWP {
@@ -159,27 +159,7 @@ func packagedApps(cache Cache) []startApp {
 }
 
 func queryStartApps() ([]startApp, error) {
-	script := strings.Join([]string{
-		"[Console]::OutputEncoding=[Text.Encoding]::UTF8",
-		"$packages = @{}",
-		"Get-AppxPackage | ForEach-Object { $packages[$_.PackageFamilyName] = $_.InstallLocation }",
-		"$apps = @(Get-StartApps | ForEach-Object {",
-		"    $family = $_.AppID.Split([char]33)[0]",
-		"    [PSCustomObject]@{ Name = $_.Name; AppID = $_.AppID; InstallLocation = $packages[$family] }",
-		"})",
-		"ConvertTo-Json -InputObject $apps -Compress",
-	}, "\n")
-	command := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	command.SysProcAttr = winapi.HiddenProcess()
-	out, err := command.Output()
-	if err != nil {
-		return nil, err
-	}
-	var list []startApp
-	if err := json.Unmarshal(out, &list); err != nil {
-		return nil, err
-	}
-	return list, nil
+	return queryStartAppsNative()
 }
 
 // Prepare fills icons and pronunciation keys used for matching.

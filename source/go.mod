@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/egoist/mygo v0.10.0
+	github.com/go-ole/go-ole v1.3.0
 	github.com/mozillazg/go-pinyin v0.21.0
 	github.com/oneo-me/onevra/source v0.2026.18
 	golang.org/x/sys v0.49.0

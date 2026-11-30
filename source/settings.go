@@ -307,9 +307,9 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 							a.applySearch(next)
 						})
 					}},
-				{ID: "uwp", Title: "UWP 应用", Description: "Windows 商店应用，首次读取较慢", Keywords: []string{"搜索源", "uwp", "商店", "packaged"},
+				{ID: "uwp", Title: "打包应用", Description: "索引 Windows 中已注册的打包应用", Keywords: []string{"搜索源", "uwp", "商店", "packaged", "打包应用"},
 					Build: func(c *ui.Context) {
-						a.settingSwitch(c, a.preferences.Search.UWP, "UWP 应用", func(v bool) {
+						a.settingSwitch(c, a.preferences.Search.UWP, "打包应用", func(v bool) {
 							next := a.preferences
 							next.Search.UWP = v
 							a.applySearch(next)
