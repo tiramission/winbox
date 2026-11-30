@@ -44,7 +44,7 @@ type Preferences struct {
 }
 
 // DefaultFeatures are the shortcuts WinBox ships with.
-var DefaultFeatures = [2]Feature{{Enabled: true, Key: "Alt+Space"}, {Enabled: true, Key: "Ctrl+Shift+F1"}}
+var DefaultFeatures = [2]Feature{{Enabled: true, Key: "Alt+Space"}, {Enabled: true, Key: "F1"}}
 
 // Load reads preferences, falling back to the defaults for a fresh install or
 // an unreadable file.
@@ -68,6 +68,10 @@ func Load(path string) (Preferences, error) {
 		if value.Features[i].Key == "" {
 			value.Features[i].Key = defaults.Features[i].Key
 		}
+	}
+	// Upgrade installations still using the previously shipped default.
+	if value.Features[1].Key == "Ctrl+Shift+F1" {
+		value.Features[1].Key = defaults.Features[1].Key
 	}
 	return value, nil
 }

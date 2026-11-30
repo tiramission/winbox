@@ -52,8 +52,9 @@ func (a *application) guideView(c *ui.Context, close func()) {
 			design.Card(c, "几个好用的键", "", func() {
 				a.guideKey(c, "↑↓", "在结果之间移动")
 				a.guideKey(c, "Enter", "打开选中的结果")
-				a.guideKey(c, "Esc", "先清空输入，再收起窗口")
-				a.guideKey(c, "Ctrl+T", "截图后直接贴图")
+				a.guideKey(c, "Esc", "取消框选；搜索时先清空再收起")
+				a.guideKey(c, "F2", "截图后直接贴图")
+				a.guideKey(c, "Ctrl+C", "截图后复制到剪贴板")
 			})
 		})
 		ui.Spacer(c)
