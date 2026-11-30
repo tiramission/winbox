@@ -257,6 +257,36 @@ func TestSettingsPagesRenderInBothThemes(t *testing.T) {
 	}
 }
 
+// TestSettingsContentFitsWindow guards the settings body against a Fill() that
+// sizes it to the whole window: the brand bar sits above it, so the content
+// would end past the bottom edge and its last row could never be scrolled to.
+func TestSettingsContentFitsWindow(t *testing.T) {
+	p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := application{preferences: p}
+	for _, category := range []string{categoryGeneral, categoryLauncher, categoryCapture, categoryAbout} {
+		a.settingsState.Category = category
+		for _, height := range []int{660, 540} {
+			tt := ui.NewTester(a.settingsView, 780, height)
+			tt.Frame()
+			found := false
+			for _, info := range tt.AccessAll() {
+				if info.Role != ui.RoleScroll || info.Bounds.W < 300 {
+					continue
+				}
+				found = true
+				if bottom := info.Bounds.Y + info.Bounds.H; bottom > float32(height) {
+					t.Errorf("%s at %d: content ends at %.0f, past the window", category, height, bottom)
+				}
+			}
+			if !found {
+				t.Fatalf("%s at %d: no content scroll region", category, height)
+			}
+		}
+	}
+}
 func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))

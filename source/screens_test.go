@@ -94,7 +94,7 @@ func TestCaptureScreens(t *testing.T) {
 			shot("settings-"+category+suffix, a.settingsView, 780, 660, dark)
 		}
 		guideApp := application{preferences: prefs}
-		shot("guide"+suffix, func(c *ui.Context) { guideApp.guideView(c, func() {}) }, 480, 570, dark)
+		shot("guide"+suffix, func(c *ui.Context) { guideApp.guideView(c, func() {}) }, 500, 580, dark)
 		for _, phase := range []updatePhase{updateChecking, updateLatest, updateAvailable, updateFailed, updateReady} {
 			app := application{update: updateState{phase: phase, version: "0.5.0", notes: "- 启动器高度随结果收缩\n- 新增五个搜索源开关", problem: "网络连接超时"}}
 			width, height := updateWindowSize(phase)

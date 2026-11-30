@@ -57,23 +57,51 @@ func (a *application) settingsView(c *ui.Context) {
 		a.recordShortcut(key)
 	})
 	root.Children(func() {
-		ui.Column(c).Padding(design.SpaceL, design.SpaceS, design.SpaceL, 0).Children(func() {
-			design.WindowHeader(c, "WinBox", func() { a.settings.Close() })
+		a.brandBar(c)
+		// The body takes what the brand bar leaves, not the whole window: a
+		// Fill() here is 100% of the window and pushes the last row of every
+		// page past the bottom edge, where no scroll can reach it.
+		ui.Column(c).Grow(1).Shrink(1).MinHeight(0).Children(func() {
+			a.settingsBody(c)
 		})
-		components.Settings(c, &a.settingsState, a.settingsCategories(c), components.SettingsOptions{
-			Title:             "设置",
-			SearchLabel:       "搜索设置",
-			SearchPlaceholder: "搜索设置",
-			CategoryLabel:     "设置分类",
-			ResultsTitle:      "搜索结果",
-			EmptyText:         "没有匹配的设置",
-		}).Fill()
 	})
 	if a.toastMessage != "" {
 		c.AddToast(ui.Toast{Title: a.toastMessage, Type: a.toastKind})
 		a.toastMessage, a.toastKind = "", ""
 	}
 	components.Toasts(c)
+}
+
+// settingsBody is the Onevra settings page: the sidebar, the search field
+// and the rows of the selected category.
+func (a *application) settingsBody(c *ui.Context) {
+	components.Settings(c, &a.settingsState, a.settingsCategories(c), components.SettingsOptions{
+		// The brand bar above names the window; this heading names the page
+		// inside it, so it stays short.
+		Title:             "设置",
+		SearchLabel:       "搜索设置",
+		SearchPlaceholder: "搜索设置",
+		CategoryLabel:     "设置分类",
+		ResultsTitle:      "搜索结果",
+		EmptyText:         "没有匹配的设置",
+	}).Fill()
+}
+
+// brandBar is the title row every WinBox window shares: the application mark,
+// the product name, and a close button. It drags the window.
+func (a *application) brandBar(c *ui.Context) {
+	t := c.Theme()
+	bar := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS)
+	bar.Padding(design.SpaceL, design.SpaceM, design.SpaceM, design.SpaceM)
+	bar.Children(func() {
+		if icon := appIconBitmap(); icon != nil {
+			components.Image(c, icon).Size(20, 20).Radius(5)
+		}
+		components.Text(c, "WinBox").FontSize(design.FontBody).Bold().TextColor(t.Text)
+		ui.Spacer(c)
+		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(func() { a.settings.Close() })
+	})
+	bar.DragWindow()
 }
 
 func (a *application) settingsCategories(c *ui.Context) []components.SettingsCategory {
@@ -87,16 +115,16 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 				{ID: "shortcut-launcher", Title: "快速运行", Description: "唤起搜索窗口", Keywords: []string{"快捷键", "热键", "搜索"},
 					Build: func(c *ui.Context) {
 						ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-							design.Keycap(c, a.preferences.Features[0].Key)
 							ui.Spacer(c)
+							design.Keycap(c, a.preferences.Features[0].Key)
 							components.Button(c, "修改", components.ButtonGhost).Label("修改快速运行快捷键").OnClick(func() { a.openCategory(categoryLauncher) })
 						})
 					}},
 				{ID: "shortcut-capture", Title: "截图贴图", Description: "框选屏幕", Keywords: []string{"快捷键", "热键", "截图"},
 					Build: func(c *ui.Context) {
 						ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-							design.Keycap(c, a.preferences.Features[1].Key)
 							ui.Spacer(c)
+							design.Keycap(c, a.preferences.Features[1].Key)
 							components.Button(c, "修改", components.ButtonGhost).Label("修改截图快捷键").OnClick(func() { a.openCategory(categoryCapture) })
 						})
 					}},
@@ -112,7 +140,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			{ID: "sources", Title: "搜索源", Items: []components.SettingsItem{
 				{ID: "start-menu", Title: "开始菜单应用", Description: "开始菜单里的 .lnk 快捷方式", Keywords: []string{"搜索源", "开始菜单", "应用", "start"},
 					Build: func(c *ui.Context) {
-						a.searchSwitch(c, a.preferences.Search.StartMenu, "开始菜单应用", func(v bool) {
+						a.settingSwitch(c, a.preferences.Search.StartMenu, "开始菜单应用", func(v bool) {
 							next := a.preferences
 							next.Search.StartMenu = v
 							a.applySearch(next)
@@ -120,7 +148,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 					}},
 				{ID: "uwp", Title: "UWP 应用", Description: "Windows 商店应用，首次读取较慢", Keywords: []string{"搜索源", "uwp", "商店", "packaged"},
 					Build: func(c *ui.Context) {
-						a.searchSwitch(c, a.preferences.Search.UWP, "UWP 应用", func(v bool) {
+						a.settingSwitch(c, a.preferences.Search.UWP, "UWP 应用", func(v bool) {
 							next := a.preferences
 							next.Search.UWP = v
 							a.applySearch(next)
@@ -128,7 +156,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 					}},
 				{ID: "url", Title: "网址", Description: "输入完整网址时直接打开", Keywords: []string{"搜索源", "网址", "url", "http"},
 					Build: func(c *ui.Context) {
-						a.searchSwitch(c, a.preferences.Search.URL, "网址", func(v bool) {
+						a.settingSwitch(c, a.preferences.Search.URL, "网址", func(v bool) {
 							next := a.preferences
 							next.Search.URL = v
 							a.applySearch(next)
@@ -136,7 +164,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 					}},
 				{ID: "path", Title: "本地路径", Description: "输入绝对路径时直接打开", Keywords: []string{"搜索源", "路径", "path", "文件夹"},
 					Build: func(c *ui.Context) {
-						a.searchSwitch(c, a.preferences.Search.Path, "本地路径", func(v bool) {
+						a.settingSwitch(c, a.preferences.Search.Path, "本地路径", func(v bool) {
 							next := a.preferences
 							next.Search.Path = v
 							a.applySearch(next)
@@ -144,7 +172,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 					}},
 				{ID: "history", Title: "最近使用排序", Description: "同分结果按最近打开的时间排序", Keywords: []string{"搜索源", "最近", "历史", "排序"},
 					Build: func(c *ui.Context) {
-						a.searchSwitch(c, a.preferences.Search.History, "最近使用排序", func(v bool) {
+						a.settingSwitch(c, a.preferences.Search.History, "最近使用排序", func(v bool) {
 							next := a.preferences
 							next.Search.History = v
 							a.applySearch(next)
@@ -203,12 +231,6 @@ func (a *application) settingSwitch(c *ui.Context, enabled bool, label string, u
 	if value != enabled {
 		row.SetChanged().OnChange(func() { update(value) })
 	}
-}
-
-// searchSwitch persists one search source and rebuilds the index, so the next
-// launcher window already reflects the change.
-func (a *application) searchSwitch(c *ui.Context, enabled bool, label string, update func(bool)) {
-	a.settingSwitch(c, enabled, label, update)
 }
 
 func (a *application) featureSwitch(c *ui.Context, index int) {
