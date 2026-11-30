@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -623,6 +624,42 @@ func (c *capture) pin(s *selection) {
 	// centre tracks the pin's current location so zoom and reset keep it there.
 	centre := image.Pt(region.Min.X+region.Dx()/2, region.Min.Y+region.Dy()/2)
 	scale := 1.0
+	var zoomMu sync.Mutex
+	pendingScale := scale
+	zoomScheduled := false
+	pinClosed := false
+	scheduleZoom := func(next float64) {
+		zoomMu.Lock()
+		pendingScale = next
+		if zoomScheduled {
+			zoomMu.Unlock()
+			return
+		}
+		zoomScheduled = true
+		zoomMu.Unlock()
+
+		// Wheel events often arrive in a burst. Apply only the latest target
+		// size once per short interval so the window and bitmap are not resized
+		// and rendered for every individual event.
+		time.AfterFunc(12*time.Millisecond, func() {
+			mygo.RunOnMain(func() {
+				zoomMu.Lock()
+				if pinClosed {
+					zoomScheduled = false
+					zoomMu.Unlock()
+					return
+				}
+				target := pendingScale
+				zoomScheduled = false
+				zoomMu.Unlock()
+
+				scale = target
+				width := int(math.Round(float64(original.Dx()) * target))
+				height := int(math.Round(float64(original.Dy()) * target))
+				winapi.MoveResizePixels(w.NativeHandle(), centeredRect(centre, image.Pt(width, height)))
+			})
+		})
+	}
 	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Content: ui.View(func(ctx *ui.Context) {
 		theme.Apply(ctx)
 		t := ctx.Theme()
@@ -640,8 +677,11 @@ func (c *capture) pin(s *selection) {
 						return false
 					}
 					if ev.Clicks >= 2 {
-						winapi.PlacePixels(hwnd, centeredRect(centre, original.Size()))
+						winapi.MoveResizePixels(hwnd, centeredRect(centre, original.Size()))
 						scale = 1
+						zoomMu.Lock()
+						pendingScale = 1
+						zoomMu.Unlock()
 						shownAt = time.Time{}
 						return true
 					}
@@ -651,7 +691,7 @@ func (c *capture) pin(s *selection) {
 						return false
 					}
 					rect := initial.Add(winapi.CursorPosition().Sub(start))
-					winapi.PlacePixels(hwnd, rect)
+					winapi.MoveResizePixels(hwnd, rect)
 					centre = image.Pt(rect.Min.X+rect.Dx()/2, rect.Min.Y+rect.Dy()/2)
 				case ui.InputPointerUp:
 					if !dragging {
@@ -660,7 +700,7 @@ func (c *capture) pin(s *selection) {
 					dragging = false
 					if !ev.Canceled {
 						rect := initial.Add(winapi.CursorPosition().Sub(start))
-						winapi.PlacePixels(hwnd, rect)
+						winapi.MoveResizePixels(hwnd, rect)
 						centre = image.Pt(rect.Min.X+rect.Dx()/2, rect.Min.Y+rect.Dy()/2)
 					}
 				case ui.InputScroll:
@@ -672,18 +712,16 @@ func (c *capture) pin(s *selection) {
 						w.SetOpacity(opacity)
 						return true
 					}
-					next := scale * math.Pow(1.18, math.Copysign(1, float64(-ev.DY)))
+					zoomMu.Lock()
+					next := pendingScale * math.Pow(1.18, math.Copysign(1, float64(-ev.DY)))
+					zoomMu.Unlock()
 					width := int(math.Round(float64(original.Dx()) * next))
 					height := int(math.Round(float64(original.Dy()) * next))
 					if max(width, height) > 8192 || max(width, height) < 32 {
 						return true
 					}
-					scale = next
-					// Keep the pin's current centre fixed as it grows or shrinks.
-					rect := centeredRect(centre, image.Pt(width, height))
-					winapi.PlacePixels(hwnd, rect)
+					scheduleZoom(next)
 					shownAt = ctx.Now()
-					w.Invalidate()
 					ctx.After(pinHintDuration)
 					return true
 				default:
@@ -712,6 +750,9 @@ func (c *capture) pin(s *selection) {
 	winapi.DisableActivation(w.NativeHandle())
 	c.pins = append(c.pins, w)
 	w.OnClosed(func() {
+		zoomMu.Lock()
+		pinClosed = true
+		zoomMu.Unlock()
 		c.forgetPin(w)
 	})
 	winapi.PlacePixels(w.NativeHandle(), region)

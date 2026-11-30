@@ -79,6 +79,14 @@ func PlacePixels(hwnd uintptr, r image.Rectangle) {
 	setWindowPos.Call(hwnd, ^uintptr(0), uintptr(r.Min.X), uintptr(r.Min.Y), uintptr(r.Dx()), uintptr(r.Dy()), noActivate)
 }
 
+// MoveResizePixels keeps the window's current z-order and activation state.
+// Use it for repeated geometry updates after a window has already been shown.
+func MoveResizePixels(hwnd uintptr, r image.Rectangle) {
+	const noActivate = 0x10
+	const noZOrder = 0x4
+	setWindowPos.Call(hwnd, 0, uintptr(r.Min.X), uintptr(r.Min.Y), uintptr(r.Dx()), uintptr(r.Dy()), noActivate|noZOrder)
+}
+
 // Remove the invisible resize frame so the image fills the requested pixels.
 func MakePixelWindow(hwnd uintptr) {
 	const styleIndex = ^uintptr(15)
