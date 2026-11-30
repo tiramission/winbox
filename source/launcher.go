@@ -338,7 +338,7 @@ func iconFor(kind string) func() *ui.SVG {
 func kindLabel(kind string) string {
 	switch kind {
 	case kindApp:
-		return "开始菜单"
+		return "传统应用"
 	case kindURL:
 		return "网址"
 	case kindPath:
@@ -346,7 +346,59 @@ func kindLabel(kind string) string {
 	case kindUWP:
 		return "打包应用"
 	}
-	return "应用"
+	return "传统应用"
+}
+
+func sourceLabel(source string) string {
+	switch source {
+	case sourceStartMenu:
+		return "开始菜单"
+	case sourceAppsFolder:
+		return "应用列表"
+	case sourceDirect:
+		return "直接输入"
+	default:
+		return "其他来源"
+	}
+}
+
+func sourceDescription(source string) string {
+	switch source {
+	case sourceStartMenu:
+		return "此结果来自 Windows 开始菜单中的快捷方式。"
+	case sourceAppsFolder:
+		return "此结果来自 Windows 已安装的打包应用列表。"
+	case sourceDirect:
+		return "此结果由搜索框中直接输入的网址或路径生成。"
+	default:
+		return "此标签说明搜索结果的来源。"
+	}
+}
+
+func kindDescription(kind string) string {
+	switch kind {
+	case kindApp:
+		return "传统应用：通过普通 Windows 桌面程序启动。"
+	case kindUWP:
+		return "打包应用：通过 Windows 应用包注册和启动。"
+	case kindURL:
+		return "网址：将在默认浏览器中打开。"
+	case kindPath:
+		return "本地路径：将在 Windows 中打开。"
+	default:
+		return "此标签说明结果的应用类型。"
+	}
+}
+
+func resultDetailTooltip(item target, visibleDetail string) string {
+	if item.Source != sourceStartMenu || item.TargetPath == "" {
+		return visibleDetail
+	}
+	tooltip := "快捷方式目标位置：" + item.TargetPath
+	if item.Kind == kindUWP && visibleDetail != "" {
+		tooltip += "\n应用包位置：" + visibleDetail
+	}
+	return tooltip
 }
 
 func (l *launcher) view(c *ui.Context) {
@@ -414,16 +466,17 @@ func (l *launcher) view(c *ui.Context) {
 							}
 							if detail != "" {
 								path := components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
-								components.Tooltip(c, path, detail)
+								components.Tooltip(c, path, resultDetailTooltip(item, detail))
 							}
 						}
 					})
 					ui.Spacer(c)
-					// The detail line already names an application, so the tag
-					// only marks the kinds a user cannot tell apart by sight.
-					if item.Kind == kindApp || item.Kind == kindUWP || i == l.selected || row.Hovered() {
-						design.Tag(c, kindLabel(item.Kind))
-					}
+					ui.Row(c).Gap(design.SpaceXS).Children(func() {
+						sourceTag := design.Tag(c, sourceLabel(item.Source), design.TagSource)
+						components.Tooltip(c, sourceTag, sourceDescription(item.Source))
+						kindTag := design.Tag(c, kindLabel(item.Kind), design.TagKind)
+						components.Tooltip(c, kindTag, kindDescription(item.Kind))
+					})
 				})
 			}).Fill()
 		}

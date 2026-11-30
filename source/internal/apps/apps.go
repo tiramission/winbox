@@ -23,16 +23,23 @@ const (
 	KindURL               = "url"
 	KindPath              = "path"
 	KindUWP               = "uwp"
+	KindTraditional       = KindApp
+	KindPackaged          = KindUWP
+	SourceStartMenu       = "start_menu"
+	SourceAppsFolder      = "apps_folder"
+	SourceDirect          = "direct"
 	startAppsCacheVersion = 3
 )
 
 // Target is something the launcher can open.
 type Target struct {
-	Name, Path, Kind string
+	Name, Path, Kind, Source string
 	// DetailPath is the user-facing location shown in launcher result details.
 	// Packaged apps keep Path as their shell activation ID and use their package
 	// install location here instead.
 	DetailPath string
+	// TargetPath is the resolved destination of a Start Menu shortcut.
+	TargetPath string
 	Icon       *image.RGBA
 	Pinyin     string
 	Initials   string
@@ -61,13 +68,13 @@ func Installed(includeStartMenu bool) []Target {
 			name := strings.TrimSuffix(d.Name(), extension)
 			key := strings.ToLower(path)
 			if !seen[key] {
-				entries = append(entries, Target{Name: name, Path: path, Kind: KindApp})
+				entries = append(entries, Target{Name: name, Path: path, Kind: KindTraditional, Source: SourceStartMenu})
 				seen[key] = true
 			}
 			return nil
 		})
 	}
-	return entries
+	return classifyShortcutTargets(entries)
 }
 
 type startApp struct {
@@ -90,10 +97,10 @@ type startAppCache struct {
 	Apps      []startApp `json:"apps"`
 }
 
-// MergeStartApps adds packaged applications without a Start Menu shortcut.
+// MergeStartApps adds packaged application entries from AppsFolder.
 // The list comes from the cache when it is fresh, otherwise from the Windows
 // Shell and AppModel APIs;
-// a failed query keeps the stale list instead of dropping every UWP result.
+// a failed query keeps the stale list instead of dropping packaged results.
 func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
 	if !includeUWP {
 		return entries
@@ -102,23 +109,30 @@ func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
 	if len(list) == 0 {
 		return entries
 	}
-	names := map[string]bool{}
-	for _, entry := range entries {
-		names[strings.ToLower(entry.Name)] = true
+	positions := make(map[string]int, len(entries))
+	for i, entry := range entries {
+		key := strings.ToLower(entry.Name)
+		if _, exists := positions[key]; !exists {
+			positions[key] = i
+		}
 	}
 	for _, app := range list {
 		if app.Name == "" || app.AppID == "" {
 			continue
 		}
 		key := strings.ToLower(app.Name)
-		if names[key] {
+		if index, exists := positions[key]; exists {
+			if entries[index].Kind == KindPackaged && entries[index].DetailPath == "" {
+				entries[index].DetailPath = app.InstallLocation
+			}
 			continue
 		}
-		names[key] = true
+		positions[key] = len(entries)
 		entries = append(entries, Target{
 			Name:       app.Name,
 			Path:       "shell:AppsFolder\\" + app.AppID,
-			Kind:       KindUWP,
+			Kind:       KindPackaged,
+			Source:     SourceAppsFolder,
 			DetailPath: app.InstallLocation,
 		})
 	}
@@ -165,7 +179,7 @@ func queryStartApps() ([]startApp, error) {
 // Prepare fills icons and pronunciation keys used for matching.
 func Prepare(entries []Target) []Target {
 	for i := range entries {
-		if entries[i].Kind == KindUWP {
+		if entries[i].Kind == KindPackaged && strings.HasPrefix(entries[i].Path, "shell:AppsFolder\\") {
 			entries[i].Icon = winapi.ShellImage(entries[i].Path)
 		}
 		if entries[i].Icon == nil {
@@ -297,11 +311,11 @@ func Search(entries []Target, query string, history map[string]int64, useHistory
 func Direct(text string) (Target, bool) {
 	text = strings.TrimSpace(text)
 	if u, err := url.Parse(text); err == nil && u.Host != "" && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
-		return Target{Name: text, Path: text, Kind: KindURL}, true
+		return Target{Name: text, Path: text, Kind: KindURL, Source: SourceDirect}, true
 	}
 	text = strings.Trim(text, "\"")
 	if filepath.IsAbs(text) {
-		return Target{Name: text, Path: text, Kind: KindPath}, true
+		return Target{Name: text, Path: text, Kind: KindPath, Source: SourceDirect}, true
 	}
 	return Target{}, false
 }

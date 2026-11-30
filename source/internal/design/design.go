@@ -19,7 +19,7 @@ const (
 	SpaceL  = 16
 	SpaceXL = 24
 
-	RadiusKeycap = 4
+	RadiusKeycap  = 4
 	RadiusControl = 6
 	RadiusCard    = 10
 	RadiusWindow  = 12
@@ -87,15 +87,25 @@ func Hint(c *ui.Context, key, label string) ui.Element {
 	})
 }
 
-// Tag is a small rounded label drawn from the theme directly, for a source
-// or category marker beside a row. It takes its colors from the live theme, so
-// it stays readable in both appearances.
-func Tag(c *ui.Context, text string) ui.Element {
+type TagTone uint8
+
+const (
+	TagSource TagTone = iota
+	TagKind
+)
+
+// Tag is a small rounded label drawn from the live theme. Source and kind
+// labels use separate theme colors to make their roles easy to tell apart.
+func Tag(c *ui.Context, text string, tone TagTone) ui.Element {
 	t := c.Theme()
+	color := t.Accent
+	if tone == TagKind {
+		color = t.Success
+	}
 	tag := ui.Box(c).Shrink(0).Padding(2, 6).Radius(RadiusKeycap).Center()
-	tag.Background(t.Surface).BorderWidth(1).BorderColor(t.Border)
+	tag.Background(color.Alpha(0.10)).BorderWidth(1).BorderColor(color.Alpha(0.25))
 	tag.Children(func() {
-		components.Text(c, text).FontSize(FontHint).TextColor(t.TextMuted).SingleLine()
+		components.Text(c, text).FontSize(FontHint).TextColor(color).SingleLine()
 	})
 	return tag
 }

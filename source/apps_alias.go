@@ -6,10 +6,13 @@ type target = apps.Target
 type appCache = apps.Cache
 
 const (
-	kindApp  = apps.KindApp
-	kindURL  = apps.KindURL
-	kindPath = apps.KindPath
-	kindUWP  = apps.KindUWP
+	kindApp          = apps.KindApp
+	kindURL          = apps.KindURL
+	kindPath         = apps.KindPath
+	kindUWP          = apps.KindUWP
+	sourceStartMenu  = apps.SourceStartMenu
+	sourceAppsFolder = apps.SourceAppsFolder
+	sourceDirect     = apps.SourceDirect
 )
 
 var (

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"github.com/go-ole/go-ole"
@@ -23,7 +24,135 @@ var (
 	coUninitialize           = windows.NewLazySystemDLL("ole32.dll").NewProc("CoUninitialize")
 	getPackagesByFamily      = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetPackagesByPackageFamily")
 	getPackagePathByFullName = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetPackagePathByFullName")
+
+	clsidShellLink = ole.NewGUID("{00021401-0000-0000-C000-000000000046}")
+	iidShellLinkW  = ole.NewGUID("{000214F9-0000-0000-C000-000000000046}")
+	iidPersistFile = ole.NewGUID("{0000010B-0000-0000-C000-000000000046}")
 )
+
+// classifyShortcutTargets resolves each Start Menu link once and labels its
+// actual application type. AppUserModelID and WindowsApps targets are packaged apps.
+func classifyShortcutTargets(entries []Target) []Target {
+	if len(entries) == 0 {
+		return entries
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	hr, _, _ := coInitializeEx.Call(0, coInitApartmentThreaded)
+	if int32(hr) < 0 && uint32(hr) != rpcChangedMode {
+		return entries
+	}
+	if int32(hr) >= 0 {
+		defer coUninitialize.Call()
+	}
+
+	link, err := ole.CreateInstance(clsidShellLink, iidShellLinkW)
+	if err != nil {
+		return entries
+	}
+	defer link.Release()
+	var file *ole.IUnknown
+	if err := link.PutQueryInterface(iidPersistFile, &file); err != nil {
+		return entries
+	}
+	defer file.Release()
+
+	for i := range entries {
+		path, err := windows.UTF16PtrFromString(entries[i].Path)
+		if err != nil {
+			continue
+		}
+		if _, err := callCOMMethod(unsafe.Pointer(file), 5, uintptr(unsafe.Pointer(path)), 0); err != nil {
+			continue
+		}
+		targetBuffer := make([]uint16, 32768)
+		if _, err := callCOMMethod(unsafe.Pointer(link), 3, uintptr(unsafe.Pointer(&targetBuffer[0])), uintptr(len(targetBuffer)), 0, 0); err != nil {
+			continue
+		}
+		argumentBuffer := make([]uint16, 32768)
+		_, _ = callCOMMethod(unsafe.Pointer(link), 10, uintptr(unsafe.Pointer(&argumentBuffer[0])), uintptr(len(argumentBuffer)))
+		targetPath := windows.UTF16ToString(targetBuffer)
+		arguments := windows.UTF16ToString(argumentBuffer)
+		runtime.KeepAlive(path)
+		runtime.KeepAlive(targetBuffer)
+		runtime.KeepAlive(argumentBuffer)
+
+		appID := findShellAppID(targetPath, arguments)
+		location, packaged := shortcutPackageLocation(appID, targetPath)
+		entries[i].TargetPath = targetPath
+		if packaged {
+			entries[i].Kind = KindPackaged
+			entries[i].DetailPath = location
+			if appID != "" {
+				entries[i].TargetPath = "shell:AppsFolder\\" + appID
+			}
+		}
+	}
+	return entries
+}
+
+func findShellAppID(targetPath, arguments string) string {
+	for _, value := range []string{arguments, targetPath} {
+		lower := strings.ToLower(value)
+		prefix := "shell:appsfolder" + string(rune(92))
+		if index := strings.Index(lower, prefix); index >= 0 {
+			candidate := strings.TrimSpace(value[index+len(prefix):])
+			candidate = strings.Trim(candidate, string(rune(92))+"\"'")
+			if end := strings.IndexAny(candidate, " \t\r\n\"'"); end >= 0 {
+				candidate = candidate[:end]
+			}
+			if strings.Contains(candidate, "!") {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
+func shortcutPackageLocation(appID, targetPath string) (string, bool) {
+	if appID != "" {
+		family := strings.SplitN(appID, "!", 2)[0]
+		location, _ := packageInstallLocation(family)
+		return location, true
+	}
+	marker := string(rune(92)) + "windowsapps" + string(rune(92))
+	lower := strings.ToLower(targetPath)
+	index := strings.Index(lower, marker)
+	if index < 0 {
+		return "", false
+	}
+	remainder := targetPath[index+len(marker):]
+	packageFullName := strings.SplitN(remainder, string(rune(92)), 2)[0]
+	if strings.Contains(packageFullName, "_") {
+		location, _ := packagePathByFullName(packageFullName)
+		return location, true
+	}
+	// Per-user execution aliases in WindowsApps are matched with their AppsFolder entry later.
+	return "", true
+}
+
+func packagePathByFullName(packageFullName string) (string, error) {
+	name, err := windows.UTF16PtrFromString(packageFullName)
+	if err != nil {
+		return "", err
+	}
+	location, err := packagePath(name)
+	runtime.KeepAlive(name)
+	return location, err
+}
+
+func callCOMMethod(object unsafe.Pointer, slot uintptr, args ...uintptr) (uintptr, error) {
+	vtable := *(*unsafe.Pointer)(object)
+	method := *(*uintptr)(unsafe.Add(vtable, slot*unsafe.Sizeof(uintptr(0))))
+	callArgs := append([]uintptr{uintptr(object)}, args...)
+	hr, _, _ := syscall.SyscallN(method, callArgs...)
+	runtime.KeepAlive(object)
+	if int32(hr) < 0 {
+		return hr, fmt.Errorf("COM method failed: HRESULT 0x%08X", uint32(hr))
+	}
+	return hr, nil
+}
 
 // queryStartAppsNative enumerates AppsFolder through the Windows Shell and
 // resolves package paths through the Windows AppModel APIs, without PowerShell.

@@ -152,7 +152,7 @@ func TestStartAppCacheFallsBackToStaleList(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "start-apps.json")
 	fresh := time.Now().Add(-time.Minute).Unix()
-	if err := os.WriteFile(path, []byte(`{"fetchedAt":`+itoa(fresh)+`,"apps":[{"Name":"Calculator","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"version":3,"fetchedAt":`+itoa(fresh)+`,"apps":[{"Name":"Calculator","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// A fresh cache answers without re-enumerating Windows app entries.
