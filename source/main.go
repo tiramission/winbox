@@ -58,6 +58,7 @@ type application struct {
 	pending        *mygo.Update
 	updateWindow   *mygo.Window
 	updateCancel   context.CancelFunc
+	refreshCancel  context.CancelFunc
 }
 
 func main() {
@@ -104,6 +105,9 @@ func main() {
 		}
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		if a.refreshCancel != nil {
+			a.refreshCancel()
+		}
 		a.screen.closeSelection()
 		for _, key := range a.runtimeKeys {
 			if key != "" {
@@ -195,8 +199,36 @@ func (a *application) start() error {
 	a.launcher.onSettings = a.showSettings
 	a.launcher.onToggleDetails = a.updateResultDetails
 	a.launcher.refresh(false)
+	a.scheduleAppRefresh()
 	a.syncTray()
 	return nil
+}
+
+// scheduleAppRefresh periodically rebuilds the launcher index in the background.
+func (a *application) scheduleAppRefresh() {
+	if a.refreshCancel != nil {
+		a.refreshCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.refreshCancel = cancel
+	interval := time.Duration(config.NormalizeAppRefreshSeconds(a.preferences.AppRefreshSeconds)) * time.Second
+	go func() {
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				mygo.RunOnMain(func() {
+					if ctx.Err() == nil && !a.launcher.loading {
+						a.launcher.refresh(true)
+					}
+				})
+				timer.Reset(interval)
+			}
+		}
+	}()
 }
 
 // syncTray keeps the menu's check mark and update availability in step with

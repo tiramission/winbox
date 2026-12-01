@@ -343,6 +343,8 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			{ID: "results", Title: "结果", Items: []components.SettingsItem{
 				{ID: "limit", Title: "结果数量", Description: "搜索窗口最多显示几条", Keywords: []string{"结果", "数量", "条数"},
 					Build: func(c *ui.Context) { a.limitSelect(c) }},
+				{ID: "refresh-period", Title: "自动刷新周期", Description: "应用列表每 " + config.AppRefreshLabel(a.preferences.AppRefreshSeconds) + " 自动更新", Keywords: []string{"刷新", "周期", "自动", "应用列表", "缓存", "秒", "分钟"},
+					Build: func(c *ui.Context) { a.refreshPeriodSelect(c) }},
 				{ID: "details", Title: "结果详情", Description: "在每条搜索结果下方显示其所在路径", Keywords: []string{"详情", "副标题", "路径", "位置"},
 					Build: func(c *ui.Context) {
 						a.settingSwitch(c, !a.preferences.HideResultDetails, "显示结果详情", a.updateResultDetails)
@@ -448,6 +450,42 @@ func (a *application) limitSelect(c *ui.Context) {
 	}
 }
 
+func (a *application) refreshPeriodSelect(c *ui.Context) {
+	seconds := config.NormalizeAppRefreshSeconds(a.preferences.AppRefreshSeconds)
+	sel := components.Select(c, &seconds)
+	sel.Trigger.Label("自动刷新周期").Children(func() {
+		components.Text(c, "每 "+config.AppRefreshLabel(seconds)).SingleLine()
+	})
+	sel.Popup(func(panel ui.Element) {
+		for _, choice := range config.AppRefreshChoices {
+			item := sel.Item(choice)
+			item.Children(func() {
+				components.Text(c, "每 "+config.AppRefreshLabel(choice)).SingleLine()
+			})
+		}
+	})
+	if sel.Trigger.Changed() && seconds != a.preferences.AppRefreshSeconds {
+		next := a.preferences
+		next.AppRefreshSeconds = seconds
+		a.updateAppRefreshSeconds(next)
+	}
+}
+
+func (a *application) updateAppRefreshSeconds(next config.Preferences) {
+	next.AppRefreshSeconds = config.NormalizeAppRefreshSeconds(next.AppRefreshSeconds)
+	if err := config.Save(a.path, next); err != nil {
+		a.toastMessage, a.toastKind = "无法保存设置："+err.Error(), "danger"
+		return
+	}
+	a.preferences = next
+	a.launcher.preferences = &a.preferences
+	a.scheduleAppRefresh()
+	a.toastMessage, a.toastKind = "应用列表刷新周期已保存", "success"
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
 func (a *application) applySearch(next config.Preferences) {
 	if err := config.Save(a.path, next); err != nil {
 		a.toastMessage, a.toastKind = "无法保存设置："+err.Error(), "danger"
@@ -484,11 +522,12 @@ func (a *application) updateResultDetails(show bool) {
 }
 
 func (a *application) cacheLabel() string {
+	refresh := config.AppRefreshLabel(a.preferences.AppRefreshSeconds)
 	at := cacheFetchedAt(a.launcher.cachePath)
 	if at.IsZero() || at.Unix() <= 0 {
-		return "尚未读取，刷新后缓存 24 小时"
+		return "后台每 " + refresh + " 刷新；尚未生成打包应用缓存"
 	}
-	return "上次读取：" + at.Format("01-02 15:04")
+	return fmt.Sprintf("后台每 %s 刷新；缓存更新于 %s", refresh, at.Format("01-02 15:04"))
 }
 
 func featureHint(index int) string {

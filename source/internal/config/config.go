@@ -3,9 +3,38 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 )
+
+const DefaultAppRefreshSeconds = 24 * 60 * 60
+
+// AppRefreshChoices are the launcher index refresh intervals exposed in settings.
+var AppRefreshChoices = []int{10, 30, 60, 5 * 60, 15 * 60, 30 * 60, 60 * 60, 6 * 60 * 60, 12 * 60 * 60, 24 * 60 * 60}
+
+// NormalizeAppRefreshSeconds returns a supported interval or the default.
+func NormalizeAppRefreshSeconds(seconds int) int {
+	for _, choice := range AppRefreshChoices {
+		if seconds == choice {
+			return seconds
+		}
+	}
+	return DefaultAppRefreshSeconds
+}
+
+// AppRefreshLabel formats a supported interval for settings.
+func AppRefreshLabel(seconds int) string {
+	seconds = NormalizeAppRefreshSeconds(seconds)
+	switch {
+	case seconds < 60:
+		return fmt.Sprintf("%d 秒", seconds)
+	case seconds < 60*60:
+		return fmt.Sprintf("%d 分钟", seconds/60)
+	default:
+		return fmt.Sprintf("%d 小时", seconds/(60*60))
+	}
+}
 
 // Feature is one switchable part of WinBox and its global shortcut.
 type Feature struct {
@@ -40,6 +69,8 @@ type Preferences struct {
 	SkippedVersion    string        `json:"skippedVersion"`
 	LastCheck         int64         `json:"lastCheck"`
 	Search            SearchOptions `json:"search"`
+	AppRefreshSeconds int           `json:"appRefreshSeconds"`
+	AppRefreshHours   int           `json:"appRefreshHours,omitempty"` // Legacy setting, migrated by Load.
 	Features          [2]Feature    `json:"features"`
 }
 
@@ -49,7 +80,7 @@ var DefaultFeatures = [2]Feature{{Enabled: true, Key: "Alt+Space"}, {Enabled: tr
 // Load reads preferences, falling back to the defaults for a fresh install or
 // an unreadable file.
 func Load(path string) (Preferences, error) {
-	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true, Search: DefaultSearch}
+	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true, Search: DefaultSearch, AppRefreshSeconds: DefaultAppRefreshSeconds}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults, nil
@@ -61,9 +92,19 @@ func Load(path string) (Preferences, error) {
 	if err := json.Unmarshal(data, &value); err != nil {
 		return defaults, err
 	}
+	var stored struct {
+		AppRefreshSeconds *int `json:"appRefreshSeconds"`
+		AppRefreshHours   *int `json:"appRefreshHours"`
+	}
+	_ = json.Unmarshal(data, &stored)
 	// A file written before search sources existed has no search block, so the
 	// defaults above survive the unmarshal. Only a bad count needs repair.
 	value.NormalizeSearch()
+	if stored.AppRefreshSeconds == nil && stored.AppRefreshHours != nil {
+		value.AppRefreshSeconds = *stored.AppRefreshHours * 60 * 60
+	}
+	value.AppRefreshSeconds = NormalizeAppRefreshSeconds(value.AppRefreshSeconds)
+	value.AppRefreshHours = 0
 	for i := range value.Features {
 		if value.Features[i].Key == "" {
 			value.Features[i].Key = defaults.Features[i].Key

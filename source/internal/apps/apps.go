@@ -197,23 +197,121 @@ func pinyinKeys(name string) (string, string) {
 	args := pinyin.NewArgs()
 	args.Style = pinyin.Normal
 	var full, initials strings.Builder
-	for _, word := range pinyin.Pinyin(name, args) {
-		if len(word) == 0 {
+	runes := []rune(name)
+	for i := 0; i < len(runes); {
+		if isHan(runes[i]) {
+			end := i + 1
+			for end < len(runes) && isHan(runes[end]) {
+				end++
+			}
+			for _, word := range pinyin.Pinyin(string(runes[i:end]), args) {
+				if len(word) == 0 || word[0] == "" {
+					continue
+				}
+				syllable := strings.ToLower(word[0])
+				full.WriteString(syllable)
+				initials.WriteByte(syllable[0])
+			}
+			i = end
 			continue
 		}
-		full.WriteString(word[0])
-		initials.WriteByte(word[0][0])
+		if isLatinOrDigit(runes[i]) {
+			end := i + 1
+			for end < len(runes) && isLatinOrDigit(runes[end]) {
+				end++
+			}
+			word := strings.ToLower(string(runes[i:end]))
+			full.WriteString(word)
+			initials.WriteByte(word[0])
+			i = end
+			continue
+		}
+		i++
 	}
 	return full.String(), initials.String()
 }
 
 func containsHan(text string) bool {
 	for _, r := range text {
-		if r >= 0x4E00 && r <= 0x9FFF {
+		if isHan(r) {
 			return true
 		}
 	}
 	return false
+}
+
+func isHan(r rune) bool {
+	return r >= 0x4E00 && r <= 0x9FFF
+}
+
+func isLatinOrDigit(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+}
+
+func containsLatin(text string) bool {
+	for _, r := range text {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return true
+		}
+	}
+	return false
+}
+
+// mixedQueryTerms returns ordered full-pinyin and initial sequences for a
+// query containing both Han characters and Latin text. Latin runs stay intact.
+func mixedQueryTerms(query string) ([]string, []string) {
+	args := pinyin.NewArgs()
+	args.Style = pinyin.Normal
+	var full, initials []string
+	runes := []rune(query)
+	for i := 0; i < len(runes); {
+		if isHan(runes[i]) {
+			end := i + 1
+			for end < len(runes) && isHan(runes[end]) {
+				end++
+			}
+			var pinyinRun, initialRun strings.Builder
+			for _, word := range pinyin.Pinyin(string(runes[i:end]), args) {
+				if len(word) == 0 || word[0] == "" {
+					continue
+				}
+				syllable := strings.ToLower(word[0])
+				pinyinRun.WriteString(syllable)
+				initialRun.WriteByte(syllable[0])
+			}
+			if pinyinRun.Len() > 0 {
+				full = append(full, pinyinRun.String())
+				initials = append(initials, initialRun.String())
+			}
+			i = end
+			continue
+		}
+		if isLatinOrDigit(runes[i]) {
+			end := i + 1
+			for end < len(runes) && isLatinOrDigit(runes[end]) {
+				end++
+			}
+			word := strings.ToLower(string(runes[i:end]))
+			full = append(full, word)
+			initials = append(initials, word)
+			i = end
+			continue
+		}
+		i++
+	}
+	return full, initials
+}
+
+func orderedContains(text string, terms []string) bool {
+	position := 0
+	for _, term := range terms {
+		index := strings.Index(text[position:], term)
+		if term == "" || index < 0 {
+			return false
+		}
+		position += index + len(term)
+	}
+	return len(terms) > 0
 }
 
 func acronym(name string) string {
@@ -238,22 +336,35 @@ func acronym(name string) string {
 // application whose name happens to contain it.
 func matchScore(item Target, query string) int {
 	lower := strings.ToLower(item.Name)
+	pinyinName, initials := item.Pinyin, item.Initials
+	if pinyinName == "" && containsHan(item.Name) {
+		pinyinName, initials = pinyinKeys(item.Name)
+	}
 	if lower == query {
 		return 100
 	}
 	if strings.HasPrefix(lower, query) {
 		return 90 - min(len(lower)-len(query), 20)
 	}
-	if item.Initials != "" {
-		if item.Initials == query {
+	if initials != "" {
+		if initials == query {
 			return 82
 		}
-		if strings.HasPrefix(item.Initials, query) {
+		if strings.HasPrefix(initials, query) {
 			return 80
 		}
 	}
-	if item.Pinyin != "" && strings.HasPrefix(item.Pinyin, query) {
+	if pinyinName != "" && strings.HasPrefix(pinyinName, query) {
 		return 76
+	}
+	if containsHan(query) && containsLatin(query) {
+		fullTerms, initialTerms := mixedQueryTerms(query)
+		if orderedContains(pinyinName, fullTerms) {
+			return 74
+		}
+		if orderedContains(initials, initialTerms) {
+			return 72
+		}
 	}
 	if acronym(item.Name) == query {
 		return 70

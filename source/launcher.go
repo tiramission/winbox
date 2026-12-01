@@ -30,7 +30,6 @@ const (
 	launcherMinH    = 156
 	launcherMaxH    = 480
 	launcherRecent  = 5
-	startAppsMaxAge = 24 * time.Hour
 	startAppsFile   = "start-apps.json"
 )
 
@@ -70,7 +69,7 @@ func (l *launcher) refresh(force bool) {
 	l.loading = true
 	l.built = true
 	l.builtOptions = options
-	cache := appCache{Path: l.cachePath, MaxAge: startAppsMaxAge, Refresh: force}
+	cache := appCache{Path: l.cachePath, MaxAge: time.Duration(config.NormalizeAppRefreshSeconds(l.preferences.AppRefreshSeconds)) * time.Second, Refresh: force}
 	loadHistory := l.history == nil
 	go func() {
 		var entries []target
