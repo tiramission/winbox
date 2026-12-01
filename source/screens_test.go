@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/tiramission/winbox/source/internal/config"
@@ -21,6 +25,9 @@ var previewGroups = []struct {
 	Shots              []string
 }{
 	{"启动器", "空态、三条结果、八条结果，浅色与深色成对", []string{"launcher-0", "launcher-0-dark", "launcher-3", "launcher-3-dark", "launcher-8", "launcher-8-dark"}},
+	{"截图选区", "模拟桌面上的选区、像素尺寸、十字辅助线和放大镜", []string{"capture-selection", "capture-selection-dark"}},
+	{"截图工具栏", "复制、贴图、取消动作与错误反馈", []string{"capture-toolbar", "capture-toolbar-dark", "capture-toolbar-error", "capture-toolbar-error-dark"}},
+	{"贴图窗口", "悬停关闭控件和缩放比例提示", []string{"pin-window", "pin-window-dark"}},
 	{"设置 · 常规", "开机启动与快捷键总览", []string{"settings-general", "settings-general-dark"}},
 	{"设置 · 快速运行", "搜索源五个开关与结果数量", []string{"settings-launcher", "settings-launcher-dark"}},
 	{"设置 · 截图贴图", "启用、快捷键、放大镜", []string{"settings-capture", "settings-capture-dark"}},
@@ -63,6 +70,8 @@ func TestCaptureScreens(t *testing.T) {
 		tt := ui.NewTester(view, width, height)
 		tt.SetDark(dark)
 		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, tt.Image()); err != nil {
 			t.Fatal(err)
@@ -78,12 +87,27 @@ func TestCaptureScreens(t *testing.T) {
 		if dark {
 			suffix = "-dark"
 		}
+		frame := previewDesktopFrame()
+		selector := selection{
+			ready: true, region: image.Rect(180, 120, 520, 380), toolbar: &mygo.Window{},
+			hasCursor: true, cursor: image.Pt(350, 250),
+		}
+		selectorApp := capture{magnifier: true}
+		shot("capture-selection"+suffix, func(c *ui.Context) { selectorApp.overlay(c, &selector, &frame) }, 800, 600, dark)
+		actions := &capture{}
+		shot("capture-toolbar"+suffix, actions.actionBarView(&selection{}), 112, 48, dark)
+		shot("capture-toolbar-error"+suffix, actions.actionBarView(&selection{problem: "复制失败，请重试。"}), 260, 72, dark)
+		pinBitmap, pinScale := ui.NewBitmap(frame.pixels), 1.25
+		shot("pin-window"+suffix, func(c *ui.Context) {
+			shownAt := c.Now()
+			pinWindowView(c, pinBitmap, &pinScale, &shownAt, func(ui.InputEvent) bool { return false }, func() {})
+		}, 340, 260, dark)
 		for _, sample := range []struct {
 			name  string
 			query string
 		}{{"launcher-0", ""}, {"launcher-3", "ev"}, {"launcher-8", "e"}} {
 			l := launcher{preferences: &prefs, entries: entries, focus: true}
-			l.list.Selected = &l.selected
+			l.height = l.preferredHeight()
 			l.query = sample.query
 			l.filter()
 			shot(sample.name+suffix, l.view, 660, l.preferredHeight(), dark)
@@ -91,6 +115,7 @@ func TestCaptureScreens(t *testing.T) {
 		a := application{preferences: prefs}
 		for _, category := range []string{categoryGeneral, categoryLauncher, categoryCapture, categoryAbout} {
 			a.settingsState.Category = category
+			a.settingsState.SidebarSelected = category
 			shot("settings-"+category+suffix, a.settingsView, 780, 660, dark)
 		}
 		guideApp := application{preferences: prefs}
@@ -136,8 +161,8 @@ figcaption{border-top-color:#3a3731}
 }
 </style></head><body><div class="wrap">
 <h1>WinBox 界面</h1>
-<header><p>Windows 11 · 单屏 2560×1440 @150% · Onevra 主题</p>
-<div class="meta">无头渲染图，不含 Mica 材质与真实系统图标。浅色与深色成对展示。</div></header>`)
+<header><p>无头渲染 · MyGoUI 主题</p>
+<div class="meta">按窗口逻辑尺寸生成；不含 Mica 材质、真实系统图标与实机 DPI。浅色与深色成对展示。</div></header>`)
 	for _, group := range previewGroups {
 		fmt.Fprintf(&b, "\n<section><h2>%s</h2><p class=\"desc\">%s</p><div class=\"grid\">", group.Title, group.Description)
 		for _, name := range group.Shots {
@@ -153,4 +178,19 @@ figcaption{border-top-color:#3a3731}
 	}
 	b.WriteString("\n</div></body></html>\n")
 	return b.String()
+}
+
+func previewDesktopFrame() screenFrame {
+	bounds := image.Rect(0, 0, 800, 600)
+	pixels := image.NewRGBA(bounds)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if (x/40+y/40)%2 == 0 {
+				pixels.SetRGBA(x, y, color.RGBA{R: 78, G: 116, B: 151, A: 255})
+			} else {
+				pixels.SetRGBA(x, y, color.RGBA{R: 173, G: 151, B: 111, A: 255})
+			}
+		}
+	}
+	return screenFrame{bounds: bounds, pixels: pixels, picture: ui.NewBitmap(pixels)}
 }

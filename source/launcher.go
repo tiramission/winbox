@@ -7,10 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cyenoch/mygoicons/lucide"
+	"github.com/Cyenoch/mygoui"
+	"github.com/Cyenoch/mygoui/form"
+	"github.com/Cyenoch/mygoui/list"
+	"github.com/Cyenoch/mygoui/overlay"
+	"github.com/Cyenoch/mygoui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -43,7 +47,7 @@ type launcher struct {
 	query, lastQuery, problem string
 	entries, results, recent  []target
 	selected                  int
-	list                      components.ListState
+	list                      list.ListBoxState
 	historyPath, cachePath    string
 	history                   map[string]int64
 	loading                   bool
@@ -200,8 +204,6 @@ func (l *launcher) toggle() {
 			l.window = nil
 		}
 		l.createWindow()
-		l.list.Selected = &l.selected
-		l.list.OnSubmit = l.activate
 	}
 	l.query, l.lastQuery, l.problem = "", "", ""
 	l.filter()
@@ -283,7 +285,12 @@ func (l *launcher) filter() {
 	}
 	l.results = results
 	l.selected = 0
-	l.list.ScrollTo(0, ui.Start)
+	l.list.Highlight = 0
+	l.list.SelectedKey = ""
+	l.list.List.ScrollTo(0, ui.Start)
+	if len(results) > 0 {
+		l.list.SelectedKey = results[0].Path
+	}
 }
 
 func (l *launcher) activate(index int) {
@@ -320,9 +327,9 @@ func (l *launcher) itemIcon(c *ui.Context, item target) ui.Element {
 			bitmap = ui.NewBitmap(item.Icon)
 			l.icons[item.Path] = bitmap
 		}
-		return components.Image(c, bitmap).Size(18, 18)
+		return mygoui.Image(c, mygoui.ImageOptions{Source: bitmap, Label: item.Name, Width: 18, Height: 18, Radius: 5})
 	}
-	return components.Icon(c, iconFor(item.Kind)).Size(16, 16).TextColor(c.Theme().TextMuted)
+	return ui.Icon(c, iconFor(item.Kind)()).Size(16, 16).TextColor(theme.Colors(c).MutedForeground)
 }
 
 func iconFor(kind string) func() *ui.SVG {
@@ -403,33 +410,52 @@ func resultDetailTooltip(item target, visibleDetail string) string {
 
 func (l *launcher) view(c *ui.Context) {
 	design.ApplyVibrant(c)
-	t := c.Theme()
 	root := ui.Column(c).Fill().Padding(launcherPadding).Gap(launcherGap)
 	root.Children(func() {
-		field := ui.Box(c).FillWidth().Height(launcherInput)
+		field := ui.Row(c).FillWidth().Height(launcherInput).Gap(theme.Space(3)).Padding(0, theme.Space(3)).
+			AlignItems(ui.Center).Radius(theme.RadiusScale().LG).Background(theme.Colors(c).Card).
+			Border(theme.Hairline, theme.Colors(c).Border)
 		field.Children(func() {
-			input := components.TextBox(c, &l.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).Label("搜索应用").Placeholder("搜索应用，或输入网址、本地路径").FillWidth().Bind(&l.input)
+			ui.Icon(c, lucide.Search()).Size(theme.Scale(c, theme.IconMD), theme.Scale(c, theme.IconMD)).Shrink(0).TextColor(theme.Colors(c).MutedForeground)
+			input := form.Input(c, &l.query, form.InputOptions{
+				AriaLabel: "搜索应用", Placeholder: "搜索应用，或输入网址、本地路径", FullWidth: true,
+			}).FillWidth().MinWidth(0).Bind(&l.input)
 			if l.focus {
 				l.focus = false
 				l.input.Focus(c)
 			}
-			input.OnSubmit(func() { l.activate(l.selected) })
-			if !input.Composing() {
-				l.input.OnShortcut(c, 0, ui.KeyDown, func() { l.move(1) })
-				l.input.OnShortcut(c, 0, ui.KeyUp, func() { l.move(-1) })
-				l.input.OnShortcut(c, ui.Ctrl, ui.KeyD, l.toggleDetails)
-				c.OnShortcut(0, ui.KeyEscape, func() {
-					if l.query != "" {
-						l.clear()
-						return
-					}
-					l.dismiss()
-				})
-			}
+			input.OnSubmit(func() {
+				if !input.Composing() {
+					l.activate(l.highlightedIndex())
+				}
+			})
+			l.input.OnShortcut(c, 0, ui.KeyDown, func() {
+				if !input.Composing() {
+					l.move(1)
+				}
+			})
+			l.input.OnShortcut(c, 0, ui.KeyUp, func() {
+				if !input.Composing() {
+					l.move(-1)
+				}
+			})
+			l.input.OnShortcut(c, ui.Ctrl, ui.KeyD, func() {
+				if !input.Composing() {
+					l.toggleDetails()
+				}
+			})
+			l.input.OnShortcut(c, 0, ui.KeyEscape, func() {
+				if input.Composing() {
+					return
+				}
+				if l.query != "" {
+					l.clear()
+					return
+				}
+				l.dismiss()
+			})
 			if l.query != "" {
-				ui.Box(c).Absolute().Right(6).Top(7).Children(func() {
-					components.IconButton(c, lucide.X(), "清除搜索", components.IconButtonCompact).OnClick(l.clear)
-				})
+				design.IconButton(c, lucide.X(), "清除搜索", l.clear)
 			}
 		})
 		if l.query != l.lastQuery {
@@ -439,84 +465,93 @@ func (l *launcher) view(c *ui.Context) {
 			l.fit()
 		}
 		if l.problem != "" {
-			components.Text(c, l.problem).FontSize(design.FontButton).TextColor(t.Danger).Wrap()
+			mygoui.Alert(c, mygoui.AlertOptions{Title: "无法打开", Description: l.problem, Status: mygoui.ColorDanger, ShowIcon: true})
 		}
 		if len(l.results) == 0 {
 			l.emptyState(c)
 		} else {
-			components.List(c, &l.list, len(l.results), func(i int) {
-				item := l.results[i]
-				row := ui.Row(c).FillWidth().Height(launcherRow).Gap(design.SpaceM).Padding(design.SpaceS, design.SpaceS).Radius(design.RadiusControl)
-				if i == l.selected {
-					row.Background(t.Accent.Alpha(0.10)).BorderWidth(1).BorderColor(t.Accent.Alpha(0.28))
-				} else if row.Hovered() {
-					row.Background(t.Text.Alpha(0.05))
-				}
-				row.Children(func() {
-					tile := ui.Box(c).Size(26, 26).Radius(design.RadiusControl).Center().Background(t.Text.Alpha(0.06))
-					tile.Children(func() {
-						l.itemIcon(c, item)
-					})
-					ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-						components.Text(c, item.Name).FontSize(design.FontBody).SingleLine().Ellipsis("…")
-						if !l.preferences.HideResultDetails {
-							detail := item.Path
-							if item.Kind == kindUWP {
-								detail = item.DetailPath
-							}
-							if detail != "" {
-								path := components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
-								components.Tooltip(c, path, resultDetailTooltip(item, detail))
-							}
+			listHeight := l.height
+			if listHeight <= 0 {
+				listHeight = l.preferredHeight()
+			}
+			listHeight = max(launcherEmpty, listHeight-launcherPadding*2-launcherInput-launcherFooter-launcherGap*2)
+			l.list.SelectedKey = l.results[min(l.selected, len(l.results)-1)].Path
+			l.list.Highlight = min(l.selected, len(l.results)-1)
+			list.ListBox(c, list.ListBoxOptions{
+				Label: "搜索结果", Items: l.listItems(c), Selection: list.SelectionSingle,
+				State: &l.list, Height: float32(listHeight), NoFocusOnClick: true,
+				KeyboardHighlight: true, Editor: &l.input,
+				OnSelectionChange: func(keys []string) {
+					if len(keys) == 0 {
+						return
+					}
+					for i, item := range l.results {
+						if item.Path == keys[0] {
+							l.selected = i
+							l.list.Highlight = i
+							return
 						}
-					})
-					ui.Spacer(c)
-					ui.Row(c).Gap(design.SpaceXS).Children(func() {
-						sourceTag := design.Tag(c, sourceLabel(item.Source), design.TagSource)
-						components.Tooltip(c, sourceTag, sourceDescription(item.Source))
-						kindTag := design.Tag(c, kindLabel(item.Kind), design.TagKind)
-						components.Tooltip(c, kindTag, kindDescription(item.Kind))
-					})
-				})
-			}).Fill()
+					}
+				},
+			}).FillWidth().Grow(1).MinHeight(0)
 		}
 		ui.Row(c).FillWidth().Height(launcherFooter).Gap(design.SpaceL).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-				components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
-				components.IconButton(c, lucide.Settings(), "打开 WinBox 设置", components.IconButtonCompact).OnClick(l.openSettings)
+				mygoui.Typography(c, "WinBox", mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
+				design.IconButton(c, lucide.Settings(), "打开 WinBox 设置", l.openSettings)
 			})
 			ui.Spacer(c)
-			l.hint(c, "↑↓", "选择")
-			l.hint(c, "Enter", "打开")
+			design.Hint(c, "↑↓", "选择")
+			design.Hint(c, "Enter", "打开")
 			if l.query != "" {
-				l.hint(c, "Esc", "清空")
+				design.Hint(c, "Esc", "清空")
 			} else {
-				l.hint(c, "Esc", "关闭")
+				design.Hint(c, "Esc", "关闭")
 			}
 			detailState := "开"
 			if l.preferences.HideResultDetails {
 				detailState = "关"
 			}
-			l.hint(c, "Ctrl+D", "详情 "+detailState)
+			design.Hint(c, "Ctrl+D", "详情 "+detailState)
 		})
 	})
 }
 
-func (l *launcher) hint(c *ui.Context, key, label string) {
-	t := c.Theme()
-	ui.Row(c).Gap(design.SpaceXS).Children(func() {
-		design.Keycap(c, key)
-		components.Text(c, label).FontSize(design.FontHint).TextColor(t.TextMuted)
-	})
+func (l *launcher) listItems(c *ui.Context) []list.ListBoxItem {
+	items := make([]list.ListBoxItem, 0, len(l.results))
+	for _, entry := range l.results {
+		item := entry
+		detail := ""
+		if !l.preferences.HideResultDetails {
+			detail = item.Path
+			if item.Kind == kindUWP {
+				detail = item.DetailPath
+			}
+		}
+		items = append(items, list.ListBoxItem{
+			Key: item.Path, Label: item.Name, Description: detail,
+			Options: list.ListBoxItemOptions{Height: launcherRow},
+			Start:   func() { l.itemIcon(c, item) },
+			End: func() {
+				ui.Row(c).Gap(theme.Space(1)).AlignItems(ui.Center).Children(func() {
+					sourceTag := design.Tag(c, sourceLabel(item.Source), design.TagSource)
+					overlay.Tooltip(c, sourceTag, overlay.TooltipOptions{Text: sourceDescription(item.Source)})
+					kindTag := design.Tag(c, kindLabel(item.Kind), design.TagKind)
+					overlay.Tooltip(c, kindTag, overlay.TooltipOptions{Text: kindDescription(item.Kind)})
+					if detail != "" {
+						location := design.Tag(c, "位置", design.TagKind)
+						overlay.Tooltip(c, location, overlay.TooltipOptions{Text: resultDetailTooltip(item, detail)})
+					}
+				})
+			},
+		})
+	}
+	return items
 }
 
 func (l *launcher) emptyState(c *ui.Context) {
 	if !l.preferences.SearchEnabled() {
-		ui.Column(c).Fill().Center().Gap(design.SpaceS).Children(func() {
-			components.Icon(c, lucide.SearchX).Size(22, 22).TextColor(c.Theme().TextMuted)
-			components.Text(c, "所有搜索源已关闭").FontSize(design.FontBody)
-			components.Text(c, "在设置里重新打开开始菜单、打包应用、网址或路径").FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
-		})
+		design.StateBlock(c, lucide.SearchX, "所有搜索源已关闭", "在设置里重新打开开始菜单、打包应用、网址或路径")
 		return
 	}
 	message, hint := "输入应用名称开始搜索", "也可以粘贴网址或本地路径"
@@ -533,6 +568,22 @@ func (l *launcher) move(delta int) {
 	if len(l.results) == 0 {
 		return
 	}
-	l.selected = max(0, min(len(l.results)-1, l.selected+delta))
-	l.list.ScrollIntoView(l.selected)
+	key := l.list.MoveHighlight(delta)
+	for i, item := range l.results {
+		if item.Path == key {
+			l.selected, l.list.SelectedKey = i, key
+			return
+		}
+	}
+}
+
+func (l *launcher) highlightedIndex() int {
+	if key := l.list.HighlightKey(); key != "" {
+		for i, item := range l.results {
+			if item.Path == key {
+				return i
+			}
+		}
+	}
+	return l.selected
 }

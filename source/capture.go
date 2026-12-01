@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Cyenoch/mygoicons/lucide"
+	"github.com/Cyenoch/mygoui"
+	"github.com/Cyenoch/mygoui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
-	"github.com/oneo-me/onevra/source/theme"
 
 	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/winapi"
@@ -129,7 +129,7 @@ func (c *capture) closeSelection() {
 }
 
 func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
-	theme.Apply(ctx)
+	design.Apply(ctx)
 	ctx.Root().Background(ui.Transparent)
 	if !s.ready {
 		return
@@ -442,8 +442,38 @@ func centeredRect(centre, size image.Point) image.Rectangle {
 
 func (c *capture) showActions(s *selection, at image.Point) {
 	const width, height = 112, 48
-	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: width, Height: height, MinWidth: width, MinHeight: height, MaxWidth: 260, MaxHeight: 72, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: ui.View(func(ctx *ui.Context) {
-		theme.Apply(ctx)
+	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: width, Height: height, MinWidth: width, MinHeight: height, MaxWidth: 260, MaxHeight: 72, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: ui.View(c.actionBarView(s))})
+	winapi.HideSystemChrome(s.toolbar.NativeHandle())
+	s.toolbar.OnClosed(func() {
+		if c.active == s {
+			c.closeSelection()
+		}
+	})
+	s.toolbar.OnBlur(func() {
+		if c.active != s || s.adjusting || s.toolbar == nil {
+			return
+		}
+		// A blur can happen when Windows raises the taskbar. Restore the
+		// screenshot windows' z-order without reactivating the toolbar from
+		// inside its own blur callback; doing so races the shell and can hide
+		// the bar while the taskbar is being covered.
+		c.raiseSelection(s)
+	})
+	for i := range s.frames {
+		winapi.DisableActivation(s.frames[i].window.NativeHandle())
+	}
+	c.positionToolbarAt(s, at)
+	s.toolbar.ShowInactive()
+	s.toolbar.Focus()
+	c.raiseSelection(s)
+}
+
+// actionBarView builds the native screenshot actions in a stable theme.
+// Keeping the view separate lets headless tests check its labels and layout.
+func (c *capture) actionBarView(s *selection) func(*ui.Context) {
+	const width = 112
+	return func(ctx *ui.Context) {
+		design.Apply(ctx)
 		ctx.Root().Background(ui.Transparent)
 		ctx.OnShortcut(0, ui.KeyEscape, c.closeSelection)
 		ctx.OnShortcut(ui.Ctrl, ui.KeyC, func() { c.copy(s) })
@@ -478,41 +508,18 @@ func (c *capture) showActions(s *selection, at image.Point) {
 							captureActionButton(ctx, lucide.X(), "取消截图", c.closeSelection)
 						})
 						if s.problem != "" {
-							components.Text(ctx, s.problem).FontSize(design.FontHint).Wrap()
+							mygoui.Typography(ctx, s.problem, mygoui.TypographyOptions{Type: theme.TypeBodySM})
 						}
 					})
 				})
 			})
 		})
-	})})
-	winapi.HideSystemChrome(s.toolbar.NativeHandle())
-	s.toolbar.OnClosed(func() {
-		if c.active == s {
-			c.closeSelection()
-		}
-	})
-	s.toolbar.OnBlur(func() {
-		if c.active != s || s.adjusting || s.toolbar == nil {
-			return
-		}
-		// A blur can happen when Windows raises the taskbar. Restore the
-		// screenshot windows' z-order without reactivating the toolbar from
-		// inside its own blur callback; doing so races the shell and can hide
-		// the bar while the taskbar is being covered.
-		c.raiseSelection(s)
-	})
-	for i := range s.frames {
-		winapi.DisableActivation(s.frames[i].window.NativeHandle())
 	}
-	c.positionToolbarAt(s, at)
-	s.toolbar.ShowInactive()
-	s.toolbar.Focus()
-	c.raiseSelection(s)
 }
 
 func captureActionButton(ctx *ui.Context, icon *ui.SVG, label string, action func()) {
 	t := ctx.Theme()
-	b := ui.ButtonBase(ctx).Size(32, 32).Radius(4).TextColor(t.TextMuted).Label(label)
+	b := ui.ButtonBase(ctx).Size(32, 32).Radius(4).TextColor(t.Text).Label(label)
 	b.Draw(func(p *ui.Painter, r ui.Rect) {
 		switch {
 		case b.Pressed():
@@ -521,7 +528,7 @@ func captureActionButton(ctx *ui.Context, icon *ui.SVG, label string, action fun
 			p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}, t.Text.Alpha(.09), 4)
 		}
 	}).Children(func() {
-		ui.Box(ctx).Fill().Center().Children(func() { components.Icon(ctx, icon).Size(16, 16) })
+		ui.Box(ctx).Fill().Center().Children(func() { ui.Icon(ctx, icon).Size(16, 16) })
 	})
 	if b.Clicked() {
 		action()
@@ -661,90 +668,70 @@ func (c *capture) pin(s *selection) {
 		})
 	}
 	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Content: ui.View(func(ctx *ui.Context) {
-		theme.Apply(ctx)
-		t := ctx.Theme()
-		frame := ui.Box(ctx).Fill().BorderWidth(1).BorderColor(t.Text.Alpha(0.18))
-		frame.Children(func() {
-			components.Image(ctx, bitmap).Fill().Cursor(ui.CursorGrab).HandleInput(func(ev ui.InputEvent) bool {
-				hwnd := w.NativeHandle()
-				switch ev.Kind {
-				case ui.InputPointerDown:
-					if ev.Button == 1 {
-						w.Destroy()
-						return true
-					}
-					if ev.Button != 0 {
-						return false
-					}
-					if ev.Clicks >= 2 {
-						winapi.MoveResizePixels(hwnd, centeredRect(centre, original.Size()))
-						scale = 1
-						zoomMu.Lock()
-						pendingScale = 1
-						zoomMu.Unlock()
-						shownAt = time.Time{}
-						return true
-					}
-					start, initial, dragging = winapi.PointerPixels(hwnd, ev.X, ev.Y), winapi.WindowPixels(hwnd), true
-				case ui.InputPointerMove:
-					if !dragging {
-						return false
-					}
+		pinWindowView(ctx, bitmap, &scale, &shownAt, func(ev ui.InputEvent) bool {
+			hwnd := w.NativeHandle()
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button == 1 {
+					w.Destroy()
+					return true
+				}
+				if ev.Button != 0 {
+					return false
+				}
+				if ev.Clicks >= 2 {
+					winapi.MoveResizePixels(hwnd, centeredRect(centre, original.Size()))
+					scale = 1
+					zoomMu.Lock()
+					pendingScale = 1
+					zoomMu.Unlock()
+					shownAt = time.Time{}
+					return true
+				}
+				start, initial, dragging = winapi.PointerPixels(hwnd, ev.X, ev.Y), winapi.WindowPixels(hwnd), true
+			case ui.InputPointerMove:
+				if !dragging {
+					return false
+				}
+				rect := initial.Add(winapi.CursorPosition().Sub(start))
+				winapi.MoveResizePixels(hwnd, rect)
+				centre = image.Pt(rect.Min.X+rect.Dx()/2, rect.Min.Y+rect.Dy()/2)
+			case ui.InputPointerUp:
+				if !dragging {
+					return false
+				}
+				dragging = false
+				if !ev.Canceled {
 					rect := initial.Add(winapi.CursorPosition().Sub(start))
 					winapi.MoveResizePixels(hwnd, rect)
 					centre = image.Pt(rect.Min.X+rect.Dx()/2, rect.Min.Y+rect.Dy()/2)
-				case ui.InputPointerUp:
-					if !dragging {
-						return false
-					}
-					dragging = false
-					if !ev.Canceled {
-						rect := initial.Add(winapi.CursorPosition().Sub(start))
-						winapi.MoveResizePixels(hwnd, rect)
-						centre = image.Pt(rect.Min.X+rect.Dx()/2, rect.Min.Y+rect.Dy()/2)
-					}
-				case ui.InputScroll:
-					if ev.DY == 0 {
-						return false
-					}
-					if ev.Mods&ui.Alt != 0 {
-						opacity = min(1, max(0.25, opacity+math.Copysign(0.1, float64(-ev.DY))))
-						w.SetOpacity(opacity)
-						return true
-					}
-					zoomMu.Lock()
-					next := pendingScale * math.Pow(1.18, math.Copysign(1, float64(-ev.DY)))
-					zoomMu.Unlock()
-					width := int(math.Round(float64(original.Dx()) * next))
-					height := int(math.Round(float64(original.Dy()) * next))
-					if max(width, height) > 8192 || max(width, height) < 32 {
-						return true
-					}
-					scheduleZoom(next)
-					shownAt = ctx.Now()
-					ctx.After(pinHintDuration)
-					return true
-				default:
+				}
+			case ui.InputScroll:
+				if ev.DY == 0 {
 					return false
 				}
+				if ev.Mods&ui.Alt != 0 {
+					opacity = min(1, max(0.25, opacity+math.Copysign(0.1, float64(-ev.DY))))
+					w.SetOpacity(opacity)
+					return true
+				}
+				zoomMu.Lock()
+				next := pendingScale * math.Pow(1.18, math.Copysign(1, float64(-ev.DY)))
+				zoomMu.Unlock()
+				width := int(math.Round(float64(original.Dx()) * next))
+				height := int(math.Round(float64(original.Dy()) * next))
+				if max(width, height) > 8192 || max(width, height) < 32 {
+					return true
+				}
+				scheduleZoom(next)
+				shownAt = ctx.Now()
+				ctx.After(pinHintDuration)
 				return true
-			})
-			if !shownAt.IsZero() && ctx.Now().Sub(shownAt) > pinHintDuration {
-				shownAt = time.Time{}
+			default:
+				return false
 			}
-			if frame.Hovered() || !shownAt.IsZero() {
-				ui.Row(ctx).Absolute().Top(4).Right(4).Gap(design.SpaceXS).Children(func() {
-					if !shownAt.IsZero() {
-						label := fmt.Sprintf("%d%%", int(math.Round(scale*100)))
-						box := ui.Box(ctx).Padding(5, 2).Radius(design.RadiusKeycap).Background(ui.Color{R: 26, G: 24, B: 21, A: 200})
-						box.Children(func() {
-							components.Text(ctx, label).FontSize(design.FontKeycap).TextColor(ui.Color{R: 255, G: 255, B: 255})
-						})
-					}
-					components.IconButton(ctx, lucide.X(), "关闭贴图", components.IconButtonCompact).OnClick(func() { w.Destroy() })
-				})
-			}
-		})
+			return true
+		}, func() { w.Destroy() })
 	})})
 	winapi.HideSystemChrome(w.NativeHandle())
 	winapi.DisableActivation(w.NativeHandle())
@@ -762,6 +749,27 @@ func (c *capture) pin(s *selection) {
 	if c.changed != nil {
 		c.changed()
 	}
+}
+
+func pinWindowView(ctx *ui.Context, bitmap *ui.Bitmap, scale *float64, shownAt *time.Time, onImageInput func(ui.InputEvent) bool, close func()) {
+	design.Apply(ctx)
+	t := ctx.Theme()
+	frame := ui.Box(ctx).Fill().BorderWidth(1).BorderColor(t.Text.Alpha(0.18))
+	frame.Children(func() {
+		ui.Image(ctx, bitmap).Fill().Cursor(ui.CursorGrab).HandleInput(onImageInput)
+		if !shownAt.IsZero() && ctx.Now().Sub(*shownAt) > pinHintDuration {
+			*shownAt = time.Time{}
+		}
+		if frame.Hovered() || !shownAt.IsZero() {
+			ui.Row(ctx).Absolute().Top(4).Right(4).Gap(design.SpaceXS).Children(func() {
+				if !shownAt.IsZero() {
+					label := fmt.Sprintf("%d%%", int(math.Round(*scale*100)))
+					mygoui.Badge(ctx, mygoui.BadgeOptions{Label: label, Variant: mygoui.BadgePrimary, Size: mygoui.BadgeSmall})
+				}
+				design.IconButton(ctx, lucide.X(), "关闭贴图", close)
+			})
+		}
+	})
 }
 
 func (c *capture) forgetPin(w *mygo.Window) {

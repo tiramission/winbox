@@ -44,7 +44,7 @@ WinBox 是一款 Windows 11 x64 托盘工具，提供两个互相独立的功能
 
 ## 3. 技术约束
 
-- 纯 Go，不依赖 WebView2。界面使用 MyGo 原生 `ui`，主题与控件统一采用 Onevra。
+- 纯 Go，不依赖 WebView2。普通界面优先使用 MyGo 原生组件库 MyGoUI，并跟随 Windows 浅色或深色模式；截图选区、截图工具栏与贴图等平台相关界面使用 MyGo 原生 `ui` 和 Windows API，并遵循同一主题、排版、间距与焦点规范。
 - 发布构建使用 `CGO_ENABLED=0` 与 `mygo_nowebview`。
 - 平台调用封装在 `internal/winapi`，应用索引在 `internal/apps`，配置在 `internal/config`，共享视觉规则在 `internal/design`；界面文件保留在 main 包。
 - 设置、最近使用与打包应用缓存写入 `%AppData%\WinBox`，退出后热键释放、贴图销毁。

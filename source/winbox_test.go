@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cyenoch/mygoui/form"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 
 	"github.com/tiramission/winbox/source/internal/apps"
 	"github.com/tiramission/winbox/source/internal/config"
@@ -93,7 +93,6 @@ func TestSearchDefaultsAndNormalization(t *testing.T) {
 func TestLauncherFiltersBySearchOptions(t *testing.T) {
 	prefs := config.Preferences{Search: config.SearchOptions{StartMenu: true, UWP: true, URL: false, Path: false, History: true, Limit: 5}}
 	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}}}
-	l.list.Selected = &l.selected
 	l.query = "https://example.com"
 	l.filter()
 	if len(l.results) != 0 {
@@ -115,7 +114,6 @@ func TestLauncherLimitCountsDirectTarget(t *testing.T) {
 	prefs := config.Preferences{Search: config.SearchOptions{StartMenu: true, URL: true, Limit: 2}}
 	entries := []target{{Name: "笔记 1", Path: "a"}, {Name: "笔记 2", Path: "b"}, {Name: "笔记 3", Path: "c"}}
 	l := launcher{preferences: &prefs, entries: entries}
-	l.list.Selected = &l.selected
 	l.query = "笔记"
 	l.filter()
 	if len(l.results) != 2 {
@@ -171,7 +169,6 @@ func TestStartAppCacheFallsBackToStaleList(t *testing.T) {
 func TestLauncherKeyboardAndComposition(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch}
 	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}, {Name: "笔记编辑器", Path: "b", Kind: kindApp}}, focus: true}
-	l.list.Selected = &l.selected
 	tt := ui.NewTester(l.view, 580, 354)
 	tt.Type("笔记")
 	if len(l.results) != 2 {
@@ -194,7 +191,6 @@ func TestLauncherKeyboardAndComposition(t *testing.T) {
 func TestLauncherEscClearsThenCloses(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch}
 	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}}, focus: true}
-	l.list.Selected = &l.selected
 	tt := ui.NewTester(l.view, 580, 354)
 	tt.Type("笔记")
 	if l.query != "笔记" {
@@ -212,10 +208,52 @@ func TestLauncherEscClearsThenCloses(t *testing.T) {
 func TestLauncherShowsClosedSourcesState(t *testing.T) {
 	prefs := config.Preferences{Search: config.SearchOptions{Limit: 8}}
 	l := launcher{preferences: &prefs}
-	l.list.Selected = &l.selected
 	tt := ui.NewTester(l.view, 580, 354)
 	if !tt.HasText("所有搜索源已关闭") {
 		t.Fatal("empty state did not mention the closed sources")
+	}
+}
+
+func TestCaptureToolbarActionsAccessibleInBothThemes(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		a := &capture{}
+		tt := ui.NewTester(a.actionBarView(&selection{}), 112, 48)
+		tt.SetDark(dark)
+		tt.Frame()
+		for _, label := range []string{"复制截图", "贴图", "取消截图"} {
+			info, ok := tt.Access(label)
+			if !ok || info.Role != ui.RoleButton {
+				t.Errorf("dark=%v: %q is not an accessible button: %+v", dark, label, info)
+			}
+		}
+	}
+}
+
+func TestPinWindowActionsAccessibleInBothThemes(t *testing.T) {
+	pixels := previewDesktopFrame().pixels
+	bitmap := ui.NewBitmap(pixels)
+	for _, dark := range []bool{false, true} {
+		scale := 1.25
+		closed := false
+		view := func(c *ui.Context) {
+			shownAt := c.Now()
+			pinWindowView(c, bitmap, &scale, &shownAt, func(ui.InputEvent) bool { return false }, func() { closed = true })
+		}
+		tt := ui.NewTester(view, 340, 260)
+		tt.SetDark(dark)
+		tt.Frame()
+		if !tt.HasText("125%") {
+			t.Errorf("dark=%v: scale hint missing", dark)
+		}
+		info, ok := tt.Access("关闭贴图")
+		if !ok || info.Role != ui.RoleButton {
+			t.Errorf("dark=%v: close action is not an accessible button: %+v", dark, info)
+		}
+		if err := tt.Click("关闭贴图"); err != nil {
+			t.Errorf("dark=%v: click close action: %v", dark, err)
+		} else if !closed {
+			t.Errorf("dark=%v: close callback did not run", dark)
+		}
 	}
 }
 
@@ -268,8 +306,10 @@ func TestSettingsContentFitsWindow(t *testing.T) {
 	a := application{preferences: p}
 	for _, category := range []string{categoryGeneral, categoryLauncher, categoryCapture, categoryAbout} {
 		a.settingsState.Category = category
-		for _, height := range []int{660, 540} {
-			tt := ui.NewTester(a.settingsView, 780, height)
+		a.settingsState.SidebarSelected = category
+		for _, size := range [][2]int{{780, 660}, {780, 540}, {680, 660}, {680, 540}} {
+			width, height := size[0], size[1]
+			tt := ui.NewTester(a.settingsView, width, height)
 			tt.Frame()
 			found := false
 			for _, info := range tt.AccessAll() {
@@ -283,6 +323,46 @@ func TestSettingsContentFitsWindow(t *testing.T) {
 			}
 			if !found {
 				t.Fatalf("%s at %d: no content scroll region", category, height)
+			}
+		}
+	}
+}
+
+func TestSettingsLargeTextFitsCompactWindow(t *testing.T) {
+	p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		categoryGeneral:  "退出 WinBox",
+		categoryLauncher: "结果数量",
+		categoryCapture:  "放大镜",
+		categoryAbout:    "自动检查更新",
+	}
+	for _, dark := range []bool{false, true} {
+		for _, category := range []string{categoryGeneral, categoryLauncher, categoryCapture, categoryAbout} {
+			a := application{preferences: p}
+			a.settingsState.Category = category
+			a.settingsState.SidebarSelected = category
+			tt := ui.NewTester(a.settingsView, 680, 540)
+			tt.SetDark(dark)
+			tt.SetPreferences(ui.Preferences{TextScale: 1.5})
+			tt.Frame()
+			if !tt.HasText(want[category]) {
+				t.Errorf("dark=%v category=%s: missing %q at 150%% text scale", dark, category, want[category])
+			}
+			foundScroll := false
+			for _, info := range tt.AccessAll() {
+				if info.Role != ui.RoleScroll {
+					continue
+				}
+				foundScroll = true
+				if info.Bounds.X < 0 || info.Bounds.Y < 0 || info.Bounds.X+info.Bounds.W > 680 || info.Bounds.Y+info.Bounds.H > 540 {
+					t.Errorf("dark=%v category=%s: scroll viewport escapes compact window: %+v", dark, category, info.Bounds)
+				}
+			}
+			if !foundScroll {
+				t.Errorf("dark=%v category=%s: missing settings scroll viewport", dark, category)
 			}
 		}
 	}
@@ -340,6 +420,11 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 		if !tt.HasText("此快捷键已用于另一个功能。") || a.preferences.Features != before {
 			t.Fatalf("dark=%v: conflicted shortcut changed settings or showed no error", dark)
 		}
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleSwitch && info.Name == "启用" && info.Invalid {
+				t.Fatalf("dark=%v: shortcut conflict marked the feature switch invalid", dark)
+			}
+		}
 	}
 }
 
@@ -347,10 +432,7 @@ func TestSettingSwitchCommitsPointerAndKeyboard(t *testing.T) {
 	on, updates := false, 0
 	tt := ui.NewTester(func(c *ui.Context) {
 		value := on
-		row := components.Switch(c, &value, "开机启动")
-		if value != on {
-			row.SetChanged().OnChange(func() { on = value; updates++ })
-		}
+		form.Switch(c, form.SwitchOptions{On: &value, Label: "开机启动", OnChange: func(next bool) { on = next; updates++ }})
 	}, 350, 120)
 	if err := tt.Click("开机启动"); err != nil {
 		t.Fatal(err)

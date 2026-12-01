@@ -1,10 +1,11 @@
 package main
 
 import (
+	"github.com/Cyenoch/mygoicons/lucide"
+	"github.com/Cyenoch/mygoui"
+	"github.com/Cyenoch/mygoui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -37,12 +38,12 @@ func (a *application) showGuide() {
 // keys worth knowing, and a way into the settings page.
 func (a *application) guideView(c *ui.Context, close func()) {
 	design.ApplyVibrant(c)
-	t := c.Theme()
+	t := theme.Colors(c)
 	ui.Column(c).Fill().Padding(design.SpaceL, design.SpaceL, design.SpaceL, design.SpaceL).Gap(design.SpaceM).Children(func() {
 		a.guideTitleBar(c, close)
 		ui.Column(c).FillWidth().Padding(0, design.SpaceXS, 0, 0).Gap(design.SpaceS).Children(func() {
 			design.PageTitle(c, "欢迎使用 WinBox")
-			components.Text(c, "两个快捷键，覆盖两件事：找东西，和把屏幕上的东西留下来。").FontSize(design.FontBody).TextColor(t.TextMuted).Wrap()
+			mygoui.Typography(c, "两个快捷键，覆盖两件事：找东西，和把屏幕上的东西留下来。", mygoui.TypographyOptions{Type: theme.TypeBody, Muted: true})
 		})
 		ui.Column(c).FillWidth().Gap(design.SpaceM).Children(func() {
 			design.Card(c, "快捷键", "随时可以在设置里修改", func() {
@@ -60,13 +61,13 @@ func (a *application) guideView(c *ui.Context, close func()) {
 		ui.Spacer(c)
 		ui.Box(c).FillWidth().Height(1).Background(t.Border)
 		ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Padding(0, design.SpaceXS, 0, 0).Children(func() {
-			components.Text(c, "WinBox 常驻托盘，右键图标可以打开菜单").FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+			mygoui.Typography(c, "WinBox 常驻托盘，右键图标可以打开菜单", mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true, Truncate: true})
 			ui.Spacer(c)
-			components.Button(c, "去设置修改", components.ButtonSecondary).OnClick(func() {
+			mygoui.Button(c, mygoui.ButtonOptions{Label: "去设置修改", Variant: mygoui.ButtonSecondary, OnClick: func() {
 				close()
 				a.showSettings()
-			})
-			components.Button(c, "知道了", components.ButtonPrimary).OnClick(close)
+			}})
+			mygoui.Button(c, mygoui.ButtonOptions{Label: "知道了", OnClick: close})
 		})
 	})
 }
@@ -74,15 +75,14 @@ func (a *application) guideView(c *ui.Context, close func()) {
 // guideTitleBar is the window's own row: the mark, the product name and a
 // close button, all of which drag the window.
 func (a *application) guideTitleBar(c *ui.Context, close func()) {
-	t := c.Theme()
 	bar := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS)
 	bar.Children(func() {
 		if icon := appIconBitmap(); icon != nil {
-			components.Image(c, icon).Size(20, 20).Radius(5)
+			mygoui.Image(c, mygoui.ImageOptions{Source: icon, Label: "WinBox", Width: 20, Height: 20, Radius: 5})
 		}
-		components.Text(c, "WinBox").FontSize(design.FontBody).Bold().TextColor(t.Text)
+		mygoui.Typography(c, "WinBox", mygoui.TypographyOptions{Type: theme.TypeBody, Weight: theme.WeightSemibold})
 		ui.Spacer(c)
-		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(close)
+		design.IconButton(c, lucide.X(), "关闭", close)
 	})
 	bar.DragWindow()
 }
@@ -90,26 +90,24 @@ func (a *application) guideTitleBar(c *ui.Context, close func()) {
 // guideShortcut is one row of the shortcut card: a keycap in a fixed column,
 // then the feature and what it does.
 func (a *application) guideShortcut(c *ui.Context, index int, title, hint string) {
-	t := c.Theme()
 	ui.Row(c).FillWidth().Gap(design.SpaceM).AlignItems(ui.Center).Padding(0, design.SpaceXS, 0, design.SpaceXS).Children(func() {
 		ui.Row(c).Width(guideKeyColumn).Shrink(0).AlignItems(ui.Center).Children(func() {
 			design.Keycap(c, a.preferences.Features[index].Key)
 		})
 		ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-			components.Text(c, title).FontSize(design.FontBody)
-			components.Text(c, hint).FontSize(design.FontHint).TextColor(t.TextMuted).Wrap()
+			mygoui.Typography(c, title, mygoui.TypographyOptions{Type: theme.TypeBody})
+			mygoui.Typography(c, hint, mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
 		})
 	})
 }
 
 // guideKey is one row of the key-reference card, aligned like guideShortcut.
 func (a *application) guideKey(c *ui.Context, key, text string) {
-	t := c.Theme()
 	ui.Row(c).FillWidth().Gap(design.SpaceM).AlignItems(ui.Center).Padding(0, design.SpaceXS, 0, design.SpaceXS).Children(func() {
 		ui.Row(c).Width(guideKeyColumn).Shrink(0).AlignItems(ui.Center).Children(func() {
 			design.Keycap(c, key)
 		})
-		components.Text(c, text).FontSize(design.FontHint).TextColor(t.TextMuted).Wrap()
+		mygoui.Typography(c, text, mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
 	})
 }
 

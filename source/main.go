@@ -14,10 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Cyenoch/mygoui"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/theme"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -39,25 +38,27 @@ type trayItems struct {
 }
 
 type application struct {
-	preferences    config.Preferences
-	path           string
-	runtimeKeys    [2]string
-	problems       [2]string
-	startupProblem string
-	recording      int
-	tray           *mygo.Tray
-	trayMenu       trayItems
-	settings       *mygo.Window
-	settingsState  components.SettingsState
-	guide          *mygo.Window
-	toastMessage   string
-	toastKind      string
-	launcher       launcher
-	screen         capture
-	update         updateState
-	pending        *mygo.Update
-	updateWindow   *mygo.Window
-	updateCancel   context.CancelFunc
+	preferences      config.Preferences
+	path             string
+	runtimeKeys      [2]string
+	problems         [2]string
+	shortcutProblems [2]string
+	startupProblem   string
+	recording        int
+	tray             *mygo.Tray
+	trayMenu         trayItems
+	settings         *mygo.Window
+	settingsState    settingsViewState
+	guide            *mygo.Window
+	toastMessage     string
+	toastKind        string
+	launcher         launcher
+	screen           capture
+	update           updateState
+	updateScroll     ui.ScrollState
+	pending          *mygo.Update
+	updateWindow     *mygo.Window
+	updateCancel     context.CancelFunc
 }
 
 func main() {
@@ -249,10 +250,10 @@ func (a *application) register(i int, key string) error {
 func (a *application) reportCaptureError(err error) {
 	var win *mygo.Window
 	win = mygo.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: ui.View(func(c *ui.Context) {
-		theme.Apply(c)
+		design.Apply(c)
 		ui.Column(c).Fill().Padding(design.SpaceL).Gap(design.SpaceM).Children(func() {
 			design.WindowHeader(c, "截图失败", func() { win.Close() })
-			components.Text(c, "无法捕获桌面。"+err.Error()).FontSize(design.FontHint).Wrap()
+			mygoui.Paragraph(c, "无法捕获桌面。"+err.Error(), true)
 		})
 	})})
 	winapi.RoundWindow(win.NativeHandle())

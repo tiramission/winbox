@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/oneo-me/onevra/source/theme"
+	"github.com/Cyenoch/mygoui/theme"
 )
 
 type canvas struct {
@@ -95,7 +95,7 @@ func render(size int) *image.RGBA {
 	const design = 1024.0
 	k := float64(size) / design
 	c := newCanvas(size, 8)
-	accent := theme.LightPalette().Accent
+	accent := theme.Default().Light.Primary
 	brand := color.RGBA{accent.R, accent.G, accent.B, 255}
 	white := color.RGBA{255, 255, 255, 255}
 

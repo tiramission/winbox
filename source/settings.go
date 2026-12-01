@@ -2,12 +2,17 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/Cyenoch/mygoicons/lucide"
+	"github.com/Cyenoch/mygoui"
+	"github.com/Cyenoch/mygoui/form"
+	"github.com/Cyenoch/mygoui/list"
+	"github.com/Cyenoch/mygoui/overlay"
+	"github.com/Cyenoch/mygoui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -21,6 +26,36 @@ const (
 	categoryCapture  = "capture"
 	categoryAbout    = "about"
 )
+
+type settingsViewState struct {
+	Category, SidebarSelected, Query string
+	SidebarCollapsed                 bool
+	SearchHandle                     ui.Handle
+	LimitSelect                      form.SelectState
+	Scroll                           ui.ScrollState
+	Toast                            overlay.ToastState
+	Handles                          map[string]*ui.Handle
+}
+
+type settingsCategory struct {
+	ID, Title string
+	Icon      *ui.SVG
+	Groups    []settingsGroup
+}
+
+type settingsGroup struct {
+	ID, Title string
+	Items     []settingsItem
+}
+
+type settingsItem struct {
+	ID, Title, Description string
+	Keywords               []string
+	Control                *ui.Handle
+	Build                  func(*ui.Context)
+}
+
+type settingsMatch struct{ category, group, item int }
 
 func (a *application) showSettings() {
 	if a.settings == nil {
@@ -41,6 +76,12 @@ func (a *application) showSettings() {
 
 func (a *application) settingsView(c *ui.Context) {
 	design.ApplyVibrant(c)
+	categories := a.settingsCategories()
+	if strings.TrimSpace(a.settingsState.Query) != "" {
+		a.settingsState.SidebarSelected = ""
+	} else if a.settingsState.SidebarSelected == "" {
+		a.settingsState.SidebarSelected = a.settingsCategory(categories)
+	}
 	root := ui.Row(c).Fill()
 	root.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind != ui.InputKeyDown || a.recording == 0 {
@@ -51,72 +92,49 @@ func (a *application) settingsView(c *ui.Context) {
 			return
 		}
 		key := shortcutText(ev.Key, ev.Mods)
-		if key == "" {
-			return
+		if key != "" {
+			a.recordShortcut(key)
 		}
-		a.recordShortcut(key)
 	})
 	root.Children(func() {
-		a.settingsSidebar(c)
-		// One hairline runs the height of the window between navigation and
-		// page. A bar laid across both columns is what made the old header
-		// look detached from the sidebar under it.
-		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(c.Theme().Border)
-		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			a.settingsContent(c)
+		mygoui.Sidebar(c, mygoui.SidebarOptions{
+			Selected: &a.settingsState.SidebarSelected, Collapsed: &a.settingsState.SidebarCollapsed,
+			Width: 216, Label: "设置导航", ToggleLabel: "折叠设置导航",
+			Groups: []mygoui.SidebarGroupOptions{{Items: []mygoui.SidebarItemOptions{
+				{ID: categoryGeneral, Label: "常规", Icon: lucide.Settings()},
+				{ID: categoryLauncher, Label: "快速运行", Icon: lucide.Search()},
+				{ID: categoryCapture, Label: "截图贴图", Icon: lucide.Crop()},
+				{ID: categoryAbout, Label: "关于与更新", Icon: lucide.Info()},
+			}}},
+			Header: func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space(2)).Padding(theme.Space(1)).Children(func() {
+					if icon := appIconBitmap(); icon != nil {
+						mygoui.Image(c, mygoui.ImageOptions{Source: icon, Label: "WinBox", Width: 20, Height: 20, Radius: 5})
+					}
+					mygoui.Typography(c, "WinBox", mygoui.TypographyOptions{Type: theme.TypeBody, Weight: theme.WeightSemibold})
+				})
+			},
+			Footer: func() {
+				mygoui.Typography(c, "Windows 托盘工具", mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
+			},
+			OnSelect: func(id string) { a.openCategory(id) },
+		})
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
+			a.settingsContent(c, categories)
 		})
 	})
 	if a.toastMessage != "" {
-		c.AddToast(ui.Toast{Title: a.toastMessage, Type: a.toastKind})
+		variant := overlay.ToastSuccess
+		if a.toastKind == "danger" {
+			variant = overlay.ToastDanger
+		}
+		overlay.Toast(c, &a.settingsState.Toast, overlay.ToastOptions{Title: a.toastMessage, Variant: variant})
 		a.toastMessage, a.toastKind = "", ""
 	}
-	components.Toasts(c)
+	a.settingsState.Toast.View(c)
 }
 
-// settingsSidebarWidth is the navigation column: room for a category name and
-// its icon, while the page beside it keeps the larger share of the window.
-const settingsSidebarWidth = 216
-
-// settingsSidebar is the navigation column. The application mark lives here
-// rather than in a bar across the window, so the page beside it can start at
-// the top edge and the two columns stay distinct surfaces.
-func (a *application) settingsSidebar(c *ui.Context) {
-	t := c.Theme()
-	side := ui.Column(c).Width(settingsSidebarWidth).FillHeight().Shrink(0).Background(t.Text.Alpha(0.035))
-	side.Children(func() {
-		bar := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS)
-		bar.Padding(design.SpaceXL, design.SpaceL, design.SpaceM, design.SpaceL)
-		bar.Children(func() {
-			if icon := appIconBitmap(); icon != nil {
-				components.Image(c, icon).Size(20, 20).Radius(5)
-			}
-			components.Text(c, "WinBox").FontSize(design.FontBody).Bold().TextColor(t.Text)
-		})
-		bar.DragWindow()
-		ui.Column(c).FillWidth().Padding(0, design.SpaceM, design.SpaceS, design.SpaceM).Children(func() {
-			components.TextBox(c, &a.settingsState.Query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
-				Label("搜索设置").Placeholder("搜索设置").FillWidth().MinWidth(0)
-		})
-		ui.Column(c).FillWidth().Grow(1).Shrink(1).MinHeight(0).
-			Padding(0, design.SpaceS, design.SpaceM, design.SpaceS).Gap(2).Children(func() {
-			// A search spans every category, so none of them is the open page.
-			selected := ""
-			if strings.TrimSpace(a.settingsState.Query) == "" {
-				selected = a.settingsCategory(a.settingsCategories(c))
-			}
-			for _, category := range a.settingsCategories(c) {
-				item := components.SidebarItem(c, category.Title, category.Icon, category.ID == selected).Key(category.ID)
-				if item.Clicked() {
-					a.openCategory(category.ID)
-				}
-			}
-		})
-	})
-}
-
-// settingsCategory returns the selected category ID, falling back to the first
-// one when the saved state names a page this build does not have.
-func (a *application) settingsCategory(categories []components.SettingsCategory) string {
+func (a *application) settingsCategory(categories []settingsCategory) string {
 	for _, category := range categories {
 		if category.ID == a.settingsState.Category {
 			return category.ID
@@ -128,12 +146,7 @@ func (a *application) settingsCategory(categories []components.SettingsCategory)
 	return ""
 }
 
-// settingsContent is the page beside the navigation: a title row with the
-// close button, a hairline under it, and the rows of the selected category or
-// the matches of the search in a scrolling body.
-func (a *application) settingsContent(c *ui.Context) {
-	t := c.Theme()
-	categories := a.settingsCategories(c)
+func (a *application) settingsContent(c *ui.Context, categories []settingsCategory) {
 	query := strings.TrimSpace(a.settingsState.Query)
 	selected := a.settingsCategory(categories)
 	title := "搜索结果"
@@ -141,21 +154,37 @@ func (a *application) settingsContent(c *ui.Context) {
 		for _, category := range categories {
 			if category.ID == selected {
 				title = category.Title
+				break
 			}
 		}
 	}
-	header := ui.Row(c).FillWidth().Shrink(0).Height(56).AlignItems(ui.Center).Gap(design.SpaceS)
-	header.Padding(0, design.SpaceL, 0, design.SpaceXL)
+	header := ui.Row(c).FillWidth().Shrink(0).Height(64).AlignItems(ui.Center).
+		Padding(0, theme.Space(4)).Gap(theme.Space(3))
 	header.Children(func() {
-		components.Text(c, title).FontSize(design.FontTitle).Bold().TextColor(t.Text)
-		ui.Spacer(c)
-		components.IconButton(c, lucide.X(), "关闭设置", components.IconButtonCompact).OnClick(func() { a.settings.Close() })
+		mygoui.Heading(c, 5, title)
+		search := form.Input(c, &a.settingsState.Query, form.InputOptions{
+			AriaLabel: "搜索设置", Placeholder: "搜索设置", FullWidth: true,
+			OnChange: func() {
+				if strings.TrimSpace(a.settingsState.Query) == "" {
+					a.settingsState.SidebarSelected = a.settingsCategory(categories)
+				} else {
+					a.settingsState.SidebarSelected = ""
+				}
+			},
+		}).FillWidth().Grow(1).MinWidth(theme.Scale(c, 100)).Bind(&a.settingsState.SearchHandle)
+		_ = search
+		design.IconButton(c, lucide.X(), "关闭设置", func() {
+			if a.settings != nil {
+				a.settings.Close()
+			}
+		})
 	})
 	header.DragWindow()
-	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Border)
-	components.ScrollView(c, components.ScrollViewOptions{}).Grow(1).Shrink(1).MinHeight(0).Children(func() {
-		ui.Column(c).Key(query+"|"+selected).FillWidth().MinWidth(0).
-			Padding(design.SpaceXL, design.SpaceXL, design.SpaceXL, design.SpaceXL).Gap(design.SpaceXL).Children(func() {
+	ui.Box(c).FillWidth().Height(theme.Hairline).Shrink(0).Background(theme.Colors(c).Border)
+	mygoui.ScrollArea(c, &a.settingsState.Scroll, mygoui.ScrollAreaOptions{
+		Axis: mygoui.ScrollVertical, Label: "设置内容",
+	}, func() {
+		ui.Column(c).FillWidth().MinWidth(0).Padding(theme.Space(5)).Gap(theme.Space(5)).Children(func() {
 			if query != "" {
 				a.settingsResults(c, categories, query)
 				return
@@ -163,291 +192,272 @@ func (a *application) settingsContent(c *ui.Context) {
 			for _, category := range categories {
 				if category.ID == selected {
 					a.settingsGroups(c, category.Groups)
+					return
 				}
 			}
 		})
-	})
+	}).Grow(1).MinHeight(0)
 }
 
-// settingsResults lists the matches of a search under the category each one
-// belongs to, so a hit away from the open page still says where it lives.
-func (a *application) settingsResults(c *ui.Context, categories []components.SettingsCategory, query string) {
-	results := components.SearchSettings(categories, query)
-	if len(results) == 0 {
+func (a *application) settingsResults(c *ui.Context, categories []settingsCategory, query string) {
+	matches := settingsSearch(categories, query)
+	if len(matches) == 0 {
 		design.StateBlock(c, lucide.SearchX, "没有匹配的设置", "换个关键词试试")
 		return
 	}
-	for i := 0; i < len(results); {
-		category := categories[results[i].Category]
-		end := i
-		for end < len(results) && results[end].Category == results[i].Category {
-			end++
+	byCategory := make(map[int]map[int][]settingsItem)
+	for _, match := range matches {
+		if byCategory[match.category] == nil {
+			byCategory[match.category] = make(map[int][]settingsItem)
+		}
+		category := categories[match.category]
+		byCategory[match.category][match.group] = append(byCategory[match.category][match.group], category.Groups[match.group].Items[match.item])
+	}
+	for ci, category := range categories {
+		groups := byCategory[ci]
+		if len(groups) == 0 {
+			continue
 		}
 		a.settingsSection(c, category.Title, func() {
-			for j := i; j < end; {
-				group := category.Groups[results[j].Group]
-				groupEnd := j
-				for groupEnd < end && results[groupEnd].Group == results[j].Group {
-					groupEnd++
+			for gi, group := range category.Groups {
+				items := groups[gi]
+				if len(items) == 0 {
+					continue
 				}
-				items := make([]components.SettingsItem, 0, groupEnd-j)
-				for k := j; k < groupEnd; k++ {
-					items = append(items, group.Items[results[k].Item])
-				}
-				a.settingsCard(c, group.Title, items)
-				j = groupEnd
+				a.settingsGroup(c, settingsGroup{ID: group.ID, Title: group.Title, Items: items})
 			}
 		})
-		i = end
 	}
 }
 
-// settingsGroups renders one category: a heading per group and its rows.
-func (a *application) settingsGroups(c *ui.Context, groups []components.SettingsGroup) {
+func settingsSearch(categories []settingsCategory, query string) []settingsMatch {
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return nil
+	}
+	var matches []settingsMatch
+	for ci, category := range categories {
+		for gi, group := range category.Groups {
+			for ii, item := range group.Items {
+				fields := []string{category.Title, group.Title, item.Title, item.Description}
+				fields = append(fields, item.Keywords...)
+				for _, field := range fields {
+					if strings.Contains(strings.ToLower(field), query) {
+						matches = append(matches, settingsMatch{category: ci, group: gi, item: ii})
+						break
+					}
+				}
+			}
+		}
+	}
+	return matches
+}
+
+func (a *application) settingsGroups(c *ui.Context, groups []settingsGroup) {
 	for _, group := range groups {
-		a.settingsCard(c, group.Title, group.Items)
+		a.settingsGroup(c, group)
 	}
 }
 
-// settingsSection labels a run of cards, used to tell the categories of a
-// search result apart.
 func (a *application) settingsSection(c *ui.Context, title string, body func()) {
-	ui.Column(c).FillWidth().Gap(design.SpaceM).Children(func() {
-		components.Text(c, title).FontSize(design.FontBody).Bold().TextColor(c.Theme().Text)
+	ui.Column(c).FillWidth().Gap(theme.Space(3)).Children(func() {
+		mygoui.Heading(c, 5, title)
 		body()
 	})
 }
 
-// settingsCard groups related rows on one surface: an optional heading, then
-// the rows with a hairline between each pair.
-func (a *application) settingsCard(c *ui.Context, title string, items []components.SettingsItem) {
-	if len(items) == 0 {
-		return
-	}
-	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(design.SpaceS).Children(func() {
-		if title != "" {
-			components.Text(c, title).FontSize(design.FontHint).Bold().TextColor(t.TextMuted).Padding(0, 2, 0, 2)
-		}
-		card := ui.Column(c).FillWidth().MinWidth(0).Radius(design.RadiusCard)
-		card.Background(t.Surface).BorderWidth(1).BorderColor(t.Border)
-		card.Shadow(0, 1, 3, 0, t.Text.Alpha(0.05))
-		card.Padding(0, design.SpaceL).Children(func() {
-			for i, item := range items {
-				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.7))
+func (a *application) settingsGroup(c *ui.Context, group settingsGroup) {
+	rows := make([]mygoui.SettingsRow, 0, len(group.Items))
+	for _, item := range group.Items {
+		current := item
+		rows = append(rows, mygoui.SettingsRow{
+			Title: current.Title, Subtitle: current.Description, Control: current.Control,
+			Trailing: func() {
+				if current.Build != nil {
+					current.Build(c)
 				}
-				a.settingsItem(c, item)
-			}
+			},
 		})
-	})
+	}
+	c.Key("settings-" + group.ID)
+	mygoui.SettingsGroup(c, mygoui.SettingsGroupOptions{Title: group.Title, Rows: rows}).FillWidth()
 }
 
-// settingsItem is one row: what the setting does on the left, its control on
-// the right.
-func (a *application) settingsItem(c *ui.Context, item components.SettingsItem) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceL).
-		Padding(design.SpaceM, 0).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			components.Text(c, item.Title).FontSize(design.FontBody).TextColor(t.Text).Wrap()
-			if item.Description != "" {
-				components.Text(c, item.Description).FontSize(design.FontHint).TextColor(t.TextMuted).Wrap()
-			}
-		})
-		if item.Build != nil {
-			item.Build(c)
-		}
-	})
-}
-
-func (a *application) settingsCategories(c *ui.Context) []components.SettingsCategory {
-	return []components.SettingsCategory{
-		{ID: categoryGeneral, Title: "常规", Icon: lucide.Settings(), Groups: []components.SettingsGroup{
-			{ID: "startup", Title: "启动", Items: []components.SettingsItem{
-				{ID: "startup", Title: "开机启动", Description: "登录 Windows 后自动启动", Keywords: []string{"启动", "startup", "自启"},
-					Build: func(c *ui.Context) { a.settingSwitch(c, a.preferences.Startup, "开机启动", a.updateStartup) }},
-			}},
-			{ID: "shortcuts", Title: "快捷键", Items: []components.SettingsItem{
-				{ID: "shortcut-launcher", Title: "快速运行", Description: "唤起搜索窗口", Keywords: []string{"快捷键", "热键", "搜索"},
+func (a *application) settingsCategories() []settingsCategory {
+	return []settingsCategory{
+		{ID: categoryGeneral, Title: "常规", Icon: lucide.Settings(), Groups: []settingsGroup{
+			{ID: "startup", Title: "启动", Items: []settingsItem{
+				{ID: "startup", Title: "开机启动", Description: "登录 Windows 后自动启动", Keywords: []string{"启动", "startup", "自启"}, Control: a.settingHandle("startup"),
 					Build: func(c *ui.Context) {
-						ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-							design.Keycap(c, a.preferences.Features[0].Key)
-							components.Button(c, "修改", components.ButtonGhost).Label("修改快速运行快捷键").OnClick(func() { a.openCategory(categoryLauncher) })
-						})
-					}},
-				{ID: "shortcut-capture", Title: "截图贴图", Description: "框选屏幕", Keywords: []string{"快捷键", "热键", "截图"},
-					Build: func(c *ui.Context) {
-						ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-							design.Keycap(c, a.preferences.Features[1].Key)
-							components.Button(c, "修改", components.ButtonGhost).Label("修改截图快捷键").OnClick(func() { a.openCategory(categoryCapture) })
-						})
+						a.settingSwitch(c, a.preferences.Startup, a.updateStartup, a.settingHandle("startup"), a.startupProblem)
 					}},
 			}},
-			{ID: "application", Title: "应用", Items: []components.SettingsItem{
-				{ID: "quit", Title: "退出 WinBox", Description: "关闭窗口并退出托盘程序", Keywords: []string{"退出", "关闭程序", "quit", "exit"},
-					Build: func(c *ui.Context) {
-						components.Button(c, "退出程序", components.ButtonSecondary).OnClick(func() { mygo.App.Quit() })
-					}},
+			{ID: "shortcuts", Title: "快捷键", Items: []settingsItem{
+				{ID: "shortcut-launcher", Title: "快速运行", Description: "唤起搜索窗口", Keywords: []string{"快捷键", "热键", "搜索"}, Build: func(c *ui.Context) {
+					ui.Row(c).Shrink(0).Gap(theme.Space(2)).AlignItems(ui.Center).Children(func() {
+						design.Keycap(c, a.preferences.Features[0].Key)
+						mygoui.Button(c, mygoui.ButtonOptions{Label: "修改", Variant: mygoui.ButtonGhost, OnClick: func() { a.openCategory(categoryLauncher) }})
+					})
+				}},
+				{ID: "shortcut-capture", Title: "截图贴图", Description: "框选屏幕", Keywords: []string{"快捷键", "热键", "截图"}, Build: func(c *ui.Context) {
+					ui.Row(c).Shrink(0).Gap(theme.Space(2)).AlignItems(ui.Center).Children(func() {
+						design.Keycap(c, a.preferences.Features[1].Key)
+						mygoui.Button(c, mygoui.ButtonOptions{Label: "修改", Variant: mygoui.ButtonGhost, OnClick: func() { a.openCategory(categoryCapture) }})
+					})
+				}},
+			}},
+			{ID: "application", Title: "应用", Items: []settingsItem{
+				{ID: "quit", Title: "退出 WinBox", Description: "关闭窗口并退出托盘程序", Keywords: []string{"退出", "关闭程序", "quit", "exit"}, Build: func(c *ui.Context) {
+					mygoui.Button(c, mygoui.ButtonOptions{Label: "退出程序", Variant: mygoui.ButtonSecondary, OnClick: func() { mygo.App.Quit() }})
+				}},
 			}},
 		}},
-		{ID: categoryLauncher, Title: "快速运行", Icon: lucide.Search(), Groups: []components.SettingsGroup{
-			{ID: "launcher", Title: "", Items: []components.SettingsItem{
-				{ID: "enabled", Title: "启用", Description: "按快捷键搜索应用、网址或本地路径", Keywords: []string{"启用", "开关"},
-					Build: func(c *ui.Context) { a.featureSwitch(c, 0) }},
-				{ID: "shortcut", Title: "快捷键", Description: "点击后按下新组合，Esc 取消", Keywords: []string{"快捷键", "热键"},
-					Build: func(c *ui.Context) { a.featureShortcut(c, 0) }},
+		{ID: categoryLauncher, Title: "快速运行", Icon: lucide.Search(), Groups: []settingsGroup{
+			{ID: "launcher", Items: []settingsItem{
+				{ID: "enabled", Title: "启用", Description: "按快捷键搜索应用、网址或本地路径", Keywords: []string{"启用", "开关"}, Control: a.settingHandle("feature-0"), Build: func(c *ui.Context) { a.featureSwitch(c, 0) }},
+				{ID: "shortcut", Title: "快捷键", Description: "点击后按下新组合，Esc 取消", Keywords: []string{"快捷键", "热键"}, Build: func(c *ui.Context) { a.featureShortcut(c, 0) }},
 			}},
-			{ID: "sources", Title: "搜索源", Items: []components.SettingsItem{
-				{ID: "start-menu", Title: "开始菜单应用", Description: "开始菜单里的 .lnk 快捷方式", Keywords: []string{"搜索源", "开始菜单", "应用", "start"},
-					Build: func(c *ui.Context) {
-						a.settingSwitch(c, a.preferences.Search.StartMenu, "开始菜单应用", func(v bool) {
-							next := a.preferences
-							next.Search.StartMenu = v
-							a.applySearch(next)
-						})
-					}},
-				{ID: "uwp", Title: "打包应用", Description: "索引 Windows 中已注册的打包应用", Keywords: []string{"搜索源", "uwp", "商店", "packaged", "打包应用"},
-					Build: func(c *ui.Context) {
-						a.settingSwitch(c, a.preferences.Search.UWP, "打包应用", func(v bool) {
-							next := a.preferences
-							next.Search.UWP = v
-							a.applySearch(next)
-						})
-					}},
-				{ID: "url", Title: "网址", Description: "输入完整网址时直接打开", Keywords: []string{"搜索源", "网址", "url", "http"},
-					Build: func(c *ui.Context) {
-						a.settingSwitch(c, a.preferences.Search.URL, "网址", func(v bool) {
-							next := a.preferences
-							next.Search.URL = v
-							a.applySearch(next)
-						})
-					}},
-				{ID: "path", Title: "本地路径", Description: "输入绝对路径时直接打开", Keywords: []string{"搜索源", "路径", "path", "文件夹"},
-					Build: func(c *ui.Context) {
-						a.settingSwitch(c, a.preferences.Search.Path, "本地路径", func(v bool) {
-							next := a.preferences
-							next.Search.Path = v
-							a.applySearch(next)
-						})
-					}},
-				{ID: "history", Title: "最近使用排序", Description: "同分结果按最近打开的时间排序", Keywords: []string{"搜索源", "最近", "历史", "排序"},
-					Build: func(c *ui.Context) {
-						a.settingSwitch(c, a.preferences.Search.History, "最近使用排序", func(v bool) {
-							next := a.preferences
-							next.Search.History = v
-							a.applySearch(next)
-						})
-					}},
+			{ID: "sources", Title: "搜索源", Items: []settingsItem{
+				{ID: "start-menu", Title: "开始菜单应用", Description: "开始菜单里的 .lnk 快捷方式", Keywords: []string{"搜索源", "开始菜单", "应用", "start"}, Control: a.settingHandle("start-menu"), Build: func(c *ui.Context) {
+					next := a.preferences
+					a.settingSwitch(c, next.Search.StartMenu, func(v bool) { next.Search.StartMenu = v; a.applySearch(next) }, a.settingHandle("start-menu"), "")
+				}},
+				{ID: "uwp", Title: "打包应用", Description: "索引 Windows 中已注册的打包应用", Keywords: []string{"搜索源", "uwp", "商店", "packaged", "打包应用"}, Control: a.settingHandle("uwp"), Build: func(c *ui.Context) {
+					next := a.preferences
+					a.settingSwitch(c, next.Search.UWP, func(v bool) { next.Search.UWP = v; a.applySearch(next) }, a.settingHandle("uwp"), "")
+				}},
+				{ID: "url", Title: "网址", Description: "输入完整网址时直接打开", Keywords: []string{"搜索源", "网址", "url", "http"}, Control: a.settingHandle("url"), Build: func(c *ui.Context) {
+					next := a.preferences
+					a.settingSwitch(c, next.Search.URL, func(v bool) { next.Search.URL = v; a.applySearch(next) }, a.settingHandle("url"), "")
+				}},
+				{ID: "path", Title: "本地路径", Description: "输入绝对路径时直接打开", Keywords: []string{"搜索源", "路径", "path", "文件夹"}, Control: a.settingHandle("path"), Build: func(c *ui.Context) {
+					next := a.preferences
+					a.settingSwitch(c, next.Search.Path, func(v bool) { next.Search.Path = v; a.applySearch(next) }, a.settingHandle("path"), "")
+				}},
+				{ID: "history", Title: "最近使用排序", Description: "同分结果按最近打开的时间排序", Keywords: []string{"搜索源", "最近", "历史", "排序"}, Control: a.settingHandle("history"), Build: func(c *ui.Context) {
+					next := a.preferences
+					a.settingSwitch(c, next.Search.History, func(v bool) { next.Search.History = v; a.applySearch(next) }, a.settingHandle("history"), "")
+				}},
 			}},
-			{ID: "results", Title: "结果", Items: []components.SettingsItem{
-				{ID: "limit", Title: "结果数量", Description: "搜索窗口最多显示几条", Keywords: []string{"结果", "数量", "条数"},
-					Build: func(c *ui.Context) { a.limitSelect(c) }},
-				{ID: "details", Title: "结果详情", Description: "在每条搜索结果下方显示其所在路径", Keywords: []string{"详情", "副标题", "路径", "位置"},
-					Build: func(c *ui.Context) {
-						a.settingSwitch(c, !a.preferences.HideResultDetails, "显示结果详情", a.updateResultDetails)
-					}},
-				{ID: "refresh", Title: "应用列表", Description: a.cacheLabel(), Keywords: []string{"刷新", "索引", "应用列表", "缓存"},
-					Build: func(c *ui.Context) {
-						components.Button(c, "刷新", components.ButtonSecondary).Label("刷新应用列表").OnClick(func() {
-							a.launcher.refresh(true)
-							a.toastMessage, a.toastKind = "正在刷新应用列表", "success"
+			{ID: "results", Title: "结果", Items: []settingsItem{
+				{ID: "limit", Title: "结果数量", Description: "搜索窗口最多显示几条", Keywords: []string{"结果", "数量", "条数"}, Control: &a.settingsState.LimitSelect.Trigger, Build: func(c *ui.Context) { a.limitSelect(c) }},
+				{ID: "details", Title: "结果详情", Description: "在每条搜索结果下方显示其所在路径", Keywords: []string{"详情", "副标题", "路径", "位置"}, Control: a.settingHandle("details"), Build: func(c *ui.Context) {
+					a.settingSwitch(c, !a.preferences.HideResultDetails, a.updateResultDetails, a.settingHandle("details"), "")
+				}},
+				{ID: "refresh", Title: "应用列表", Description: a.cacheLabel(), Keywords: []string{"刷新", "索引", "应用列表", "缓存"}, Build: func(c *ui.Context) {
+					mygoui.Button(c, mygoui.ButtonOptions{Label: "刷新", Variant: mygoui.ButtonSecondary, OnClick: func() {
+						a.launcher.refresh(true)
+						a.toastMessage, a.toastKind = "正在刷新应用列表", "success"
+						if a.settings != nil {
 							a.settings.Invalidate()
-						})
-					}},
+						}
+					}})
+				}},
 			}},
 		}},
-		{ID: categoryCapture, Title: "截图贴图", Icon: lucide.Crop(), Groups: []components.SettingsGroup{
-			{ID: "capture", Title: "", Items: []components.SettingsItem{
-				{ID: "enabled", Title: "启用", Description: "按快捷键框选屏幕，复制或贴到窗口上方", Keywords: []string{"启用", "开关"},
-					Build: func(c *ui.Context) { a.featureSwitch(c, 1) }},
-				{ID: "shortcut", Title: "快捷键", Description: "点击后按下新组合，Esc 取消", Keywords: []string{"快捷键", "热键"},
-					Build: func(c *ui.Context) { a.featureShortcut(c, 1) }},
-				{ID: "magnifier", Title: "放大镜", Description: "框选时在光标旁显示放大视图", Keywords: []string{"放大镜", "magnifier"},
-					Build: func(c *ui.Context) { a.settingSwitch(c, a.preferences.Magnifier, "放大镜", a.updateMagnifier) }},
+		{ID: categoryCapture, Title: "截图贴图", Icon: lucide.Crop(), Groups: []settingsGroup{
+			{ID: "capture", Items: []settingsItem{
+				{ID: "enabled", Title: "启用", Description: "按快捷键框选屏幕，复制或贴到窗口上方", Keywords: []string{"启用", "开关"}, Control: a.settingHandle("feature-1"), Build: func(c *ui.Context) { a.featureSwitch(c, 1) }},
+				{ID: "shortcut", Title: "快捷键", Description: "点击后按下新组合，Esc 取消", Keywords: []string{"快捷键", "热键"}, Build: func(c *ui.Context) { a.featureShortcut(c, 1) }},
+				{ID: "magnifier", Title: "放大镜", Description: "框选时在光标旁显示放大视图", Keywords: []string{"放大镜", "magnifier"}, Control: a.settingHandle("magnifier"), Build: func(c *ui.Context) {
+					a.settingSwitch(c, a.preferences.Magnifier, a.updateMagnifier, a.settingHandle("magnifier"), "")
+				}},
 			}},
 		}},
-		{ID: categoryAbout, Title: "关于与更新", Icon: lucide.Info(), Groups: []components.SettingsGroup{
-			{ID: "about", Title: "", Items: []components.SettingsItem{
-				{ID: "version", Title: "WinBox " + appVersion, Description: "纯 Go 与 Onevra", Keywords: []string{"版本", "关于"},
-					Build: func(c *ui.Context) {
-						components.Button(c, "检查更新…", components.ButtonSecondary).OnClick(func() { a.checkUpdates(true) })
-					}},
-				{ID: "auto-update", Title: "自动检查更新", Description: lastCheckLabel(a.preferences.LastCheck), Keywords: []string{"更新", "自动", "版本"},
-					Build: func(c *ui.Context) {
-						a.settingSwitch(c, a.preferences.AutoUpdate, "自动检查更新", a.updateAutoUpdate)
-					}},
+		{ID: categoryAbout, Title: "关于与更新", Icon: lucide.Info(), Groups: []settingsGroup{
+			{ID: "about", Items: []settingsItem{
+				{ID: "version", Title: "WinBox " + appVersion, Description: "纯 Go 与 MyGoUI", Keywords: []string{"版本", "关于"}, Build: func(c *ui.Context) {
+					mygoui.Button(c, mygoui.ButtonOptions{Label: "检查更新…", Variant: mygoui.ButtonSecondary, OnClick: func() { a.checkUpdates(true) }})
+				}},
+				{ID: "auto-update", Title: "自动检查更新", Description: lastCheckLabel(a.preferences.LastCheck), Keywords: []string{"更新", "自动", "版本"}, Control: a.settingHandle("auto-update"), Build: func(c *ui.Context) {
+					a.settingSwitch(c, a.preferences.AutoUpdate, a.updateAutoUpdate, a.settingHandle("auto-update"), "")
+				}},
 			}},
 		}},
 	}
 }
 
-// openCategory jumps to another page, so a summary row can point at the place
-// its control lives.
+func (a *application) settingHandle(id string) *ui.Handle {
+	if a.settingsState.Handles == nil {
+		a.settingsState.Handles = make(map[string]*ui.Handle)
+	}
+	handle := a.settingsState.Handles[id]
+	if handle == nil {
+		handle = &ui.Handle{}
+		a.settingsState.Handles[id] = handle
+	}
+	return handle
+}
+
 func (a *application) openCategory(id string) {
 	a.settingsState.Category = id
+	a.settingsState.SidebarSelected = id
 	a.settingsState.Query = ""
 	if a.settings != nil {
 		a.settings.Invalidate()
 	}
 }
 
-func (a *application) settingSwitch(c *ui.Context, enabled bool, label string, update func(bool)) {
+func (a *application) settingSwitch(c *ui.Context, enabled bool, update func(bool), handle *ui.Handle, problem string) {
 	value := enabled
-	row := components.Switch(c, &value, label, components.SwitchOptions{HideLabel: true})
-	if value != enabled {
-		row.SetChanged().OnChange(func() { update(value) })
-	}
+	form.Switch(c, form.SwitchOptions{On: &value, Handle: handle, Error: problem, OnChange: update})
 }
 
 func (a *application) featureSwitch(c *ui.Context, index int) {
 	entry := a.preferences.Features[index]
 	value := entry.Enabled
-	row := components.Switch(c, &value, "启用", components.SwitchOptions{HideLabel: true})
-	if value != entry.Enabled {
-		row.SetChanged().OnChange(func() {
-			entry.Enabled = value
+	form.Switch(c, form.SwitchOptions{
+		On: &value, Handle: a.settingHandle(fmt.Sprintf("feature-%d", index)),
+		Error: a.problems[index],
+		OnChange: func(enabled bool) {
+			entry.Enabled = enabled
 			a.updateFeature(index, entry)
-		})
-	}
+		},
+	})
 }
 
 func (a *application) featureShortcut(c *ui.Context, index int) {
-	entry := a.preferences.Features[index]
-	label := entry.Key
+	label := a.preferences.Features[index].Key
 	if a.recording == index+1 {
 		label = "按下组合键…"
 	}
-	ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-		components.Button(c, label, components.ButtonSecondary).Label("快捷键，点击后按下新组合").OnClick(func() { a.recording = index + 1 })
-		components.Button(c, "恢复默认", components.ButtonGhost).OnClick(func() { a.resetFeature(index) })
+	ui.Row(c).Shrink(0).Gap(theme.Space(2)).AlignItems(ui.Center).Children(func() {
+		mygoui.Button(c, mygoui.ButtonOptions{Label: label, Variant: mygoui.ButtonSecondary, OnClick: func() { a.recording = index + 1 }})
+		mygoui.Button(c, mygoui.ButtonOptions{Label: "恢复默认", Variant: mygoui.ButtonGhost, OnClick: func() { a.resetFeature(index) }})
 	})
-	if a.problems[index] != "" {
-		components.Text(c, a.problems[index]).FontSize(design.FontHint).TextColor(c.Theme().Danger).Wrap()
+	problem := a.shortcutProblems[index]
+	if problem == "" {
+		problem = a.problems[index]
+	}
+	if problem != "" {
+		mygoui.Alert(c, mygoui.AlertOptions{Title: "快捷键无法应用", Description: problem, Status: mygoui.ColorDanger, ShowIcon: true})
 	}
 }
 
 func (a *application) limitSelect(c *ui.Context) {
 	limit := a.preferences.Search.Limit
-	sel := components.Select(c, &limit)
-	sel.Trigger.Label("结果数量").Children(func() {
-		components.Text(c, fmt.Sprintf("%d 条", limit)).SingleLine()
-	})
-	sel.Popup(func(panel ui.Element) {
-		for _, choice := range config.LimitChoices {
-			item := sel.Item(choice)
-			item.Children(func() {
-				components.Text(c, fmt.Sprintf("%d 条", choice)).SingleLine()
-			})
-		}
-	})
-	if sel.Trigger.Changed() && limit != a.preferences.Search.Limit {
-		next := a.preferences
-		next.Search.Limit = limit
-		a.applySearch(next)
+	selected := strconv.Itoa(limit)
+	a.settingsState.LimitSelect.List.SelectedKey = selected
+	items := make([]list.ListBoxItem, 0, len(config.LimitChoices))
+	for _, choice := range config.LimitChoices {
+		items = append(items, list.ListBoxItem{Key: strconv.Itoa(choice), Label: fmt.Sprintf("%d 条", choice)})
 	}
+	form.Select(c, form.SelectOptions{
+		Label: "结果数量", Items: items, State: &a.settingsState.LimitSelect, FullWidth: true,
+		OnChange: func(keys []string) {
+			if len(keys) == 0 {
+				return
+			}
+			value, err := strconv.Atoi(keys[0])
+			if err != nil || value == a.preferences.Search.Limit {
+				return
+			}
+			next := a.preferences
+			next.Search.Limit = value
+			a.applySearch(next)
+		},
+	})
 }
-
 func (a *application) applySearch(next config.Preferences) {
 	if err := config.Save(a.path, next); err != nil {
 		a.toastMessage, a.toastKind = "无法保存设置："+err.Error(), "danger"
@@ -501,6 +511,17 @@ func featureHint(index int) string {
 func (a *application) recordShortcut(key string) {
 	i := a.recording - 1
 	a.recording = 0
+	if i < 0 || i >= len(a.preferences.Features) {
+		return
+	}
+	a.shortcutProblems[i] = ""
+	if strings.EqualFold(key, a.preferences.Features[1-i].Key) {
+		a.shortcutProblems[i] = "此快捷键已用于另一个功能。"
+		if a.settings != nil {
+			a.settings.Invalidate()
+		}
+		return
+	}
 	entry := a.preferences.Features[i]
 	entry.Key = key
 	a.updateFeature(i, entry)
@@ -576,6 +597,7 @@ func (a *application) updateFeature(i int, entry config.Feature) {
 	a.launcher.preferences = &a.preferences
 	a.runtimeKeys[i] = key
 	a.problems[i] = ""
+	a.shortcutProblems[i] = ""
 	a.toastMessage, a.toastKind = "设置已保存", "success"
 	if !entry.Enabled {
 		if i == 0 {

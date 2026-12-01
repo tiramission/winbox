@@ -66,12 +66,18 @@ func WindowPixels(hwnd uintptr) image.Rectangle {
 
 func PointerPixels(hwnd uintptr, x, y float32) image.Point {
 	dpi, _, _ := getDPIForWindow.Call(hwnd)
+	return mapPointerToPixels(WindowPixels(hwnd), dpi, x, y)
+}
+
+// mapPointerToPixels converts a point in a window's DIPs to desktop pixels.
+// WindowPixels and GetDpiForWindow share the same per-monitor coordinate space.
+func mapPointerToPixels(bounds image.Rectangle, dpi uintptr, x, y float32) image.Point {
 	if dpi == 0 {
 		dpi = 96
 	}
 	scale := float64(dpi) / 96
 	offset := image.Pt(int(math.Round(float64(x)*scale)), int(math.Round(float64(y)*scale)))
-	return WindowPixels(hwnd).Min.Add(offset)
+	return bounds.Min.Add(offset)
 }
 
 func PlacePixels(hwnd uintptr, r image.Rectangle) {
@@ -137,10 +143,23 @@ func Grab(r image.Rectangle) (*image.RGBA, error) {
 		return nil, fmt.Errorf("选取截图位图：%w", err)
 	}
 	defer selectObject.Call(dc, original)
-	const captureBlt = 0x40cc0020
-	ok, _, err := bitBlt.Call(dc, 0, 0, uintptr(r.Dx()), uintptr(r.Dy()), screen, uintptr(r.Min.X), uintptr(r.Min.Y), captureBlt)
+	const (
+		sourceCopy = 0x00cc0020
+		captureBlt = 0x40000000
+	)
+	copyPixels := func(flags uintptr) (uintptr, error) {
+		ok, _, err := bitBlt.Call(dc, 0, 0, uintptr(r.Dx()), uintptr(r.Dy()), screen, uintptr(r.Min.X), uintptr(r.Min.Y), flags|sourceCopy)
+		return ok, err
+	}
+	ok, captureErr := copyPixels(captureBlt)
 	if ok == 0 {
-		return nil, fmt.Errorf("读取桌面像素：%w", err)
+		// Some protected or remote desktops reject CAPTUREBLT while allowing
+		// a plain copy. Keep screenshots usable there, with layered windows
+		// omitted only on the fallback path.
+		ok, fallbackErr := copyPixels(0)
+		if ok == 0 {
+			return nil, fmt.Errorf("读取桌面像素（CAPTUREBLT: %v；SRCCOPY: %w）", captureErr, fallbackErr)
+		}
 	}
 	flushGDI.Call()
 	img := image.NewRGBA(r)

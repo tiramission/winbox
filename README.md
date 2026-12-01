@@ -1,6 +1,6 @@
 # WinBox
 
-WinBox 是一款 Windows 11 x64 托盘应用，提供独立的快速运行和截图贴图。界面采用 MyGo 与 Onevra，默认跟随系统外观。
+WinBox 是一款 Windows 11 x64 托盘应用，提供独立的快速运行和截图贴图。普通界面采用 MyGoUI 原生组件，截图与贴图保留 MyGo 原生控件和 Windows 平台能力；全部界面默认跟随系统外观。
 
 ## 使用
 

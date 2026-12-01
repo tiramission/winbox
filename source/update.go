@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Cyenoch/mygoicons/lucide"
+	"github.com/Cyenoch/mygoui"
+	"github.com/Cyenoch/mygoui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -204,23 +205,23 @@ func (a *application) updateView(c *ui.Context) {
 			ui.Spacer(c)
 			switch a.update.phase {
 			case updateAvailable:
-				components.Button(c, "跳过此版本", components.ButtonGhost).OnClick(a.skipUpdate)
-				components.Button(c, "稍后", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
-				components.Button(c, "立即更新", components.ButtonPrimary).OnClick(a.installUpdate)
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "跳过此版本", Variant: mygoui.ButtonGhost, OnClick: a.skipUpdate})
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "稍后", Variant: mygoui.ButtonSecondary, OnClick: a.closeUpdateWindow})
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "立即更新", OnClick: a.installUpdate})
 			case updateDownloading:
-				components.Button(c, "取消", components.ButtonSecondary).OnClick(func() {
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "取消", Variant: mygoui.ButtonSecondary, OnClick: func() {
 					if a.updateCancel != nil {
 						a.updateCancel()
 					}
-				})
+				}})
 			case updateReady:
-				components.Button(c, "稍后", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
-				components.Button(c, "立即重启", components.ButtonPrimary).OnClick(func() { mygo.App.Relaunch() })
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "稍后", Variant: mygoui.ButtonSecondary, OnClick: a.closeUpdateWindow})
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "立即重启", OnClick: func() { mygo.App.Relaunch() }})
 			case updateFailed:
-				components.Button(c, "关闭", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
-				components.Button(c, "重试", components.ButtonPrimary).OnClick(func() { a.checkUpdates(true) })
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "关闭", Variant: mygoui.ButtonSecondary, OnClick: a.closeUpdateWindow})
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "重试", OnClick: func() { a.checkUpdates(true) }})
 			default:
-				components.Button(c, "关闭", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
+				mygoui.Button(c, mygoui.ButtonOptions{Label: "关闭", Variant: mygoui.ButtonSecondary, OnClick: a.closeUpdateWindow})
 			}
 		})
 	})
@@ -230,11 +231,11 @@ func (a *application) updateView(c *ui.Context) {
 // release notes and download progress. Long error details wrap within the
 // dialog instead of forcing the window to grow.
 func (a *application) updateState(c *ui.Context, icon func() *ui.SVG, title, hint string) {
-	t := c.Theme()
+	t := theme.Colors(c)
 	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
-		components.Icon(c, icon).Size(22, 22).TextColor(t.TextMuted)
-		components.Text(c, title).FontSize(design.FontBody).TextColor(t.Text)
-		components.Text(c, hint).FontSize(design.FontHint).TextColor(t.TextMuted).Wrap()
+		ui.Icon(c, icon()).Size(22, 22).TextColor(t.MutedForeground)
+		mygoui.Heading(c, 5, title)
+		mygoui.Typography(c, hint, mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
 	})
 }
 
@@ -244,53 +245,52 @@ func (a *application) updateHeader(c *ui.Context) {
 	header := ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Padding(0, 4, 0, 4)
 	header.Children(func() {
 		if icon := appIconBitmap(); icon != nil {
-			components.Image(c, icon).Size(24, 24).Radius(6)
+			mygoui.Image(c, mygoui.ImageOptions{Source: icon, Label: "WinBox", Width: 24, Height: 24, Radius: 6})
 		}
-		components.Text(c, "WinBox 更新").FontSize(design.FontCard).Bold()
+		mygoui.Heading(c, 5, "WinBox 更新")
 		if v := a.update.version; v != "" && a.update.phase != updateLatest && a.update.phase != updateFailed {
-			components.Badge(c, "v"+v, components.BadgeOptions{Tone: components.BadgeAccent})
+			mygoui.Badge(c, mygoui.BadgeOptions{Label: "v" + v, Variant: mygoui.BadgeSecondary})
 		}
 		ui.Spacer(c)
-		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(a.closeUpdateWindow)
+		design.IconButton(c, lucide.X(), "关闭", a.closeUpdateWindow)
 	})
 	header.DragWindow()
 }
 
 func (a *application) updateDetails(c *ui.Context) {
-	t := c.Theme()
 	ui.Column(c).FillWidth().FillHeight().Gap(design.SpaceS).Children(func() {
 		ui.Row(c).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-			components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontBody).Bold()
-			components.Text(c, "当前 "+appVersion).FontSize(design.FontHint).TextColor(t.TextMuted)
+			mygoui.Typography(c, "新版本 v"+a.update.version, mygoui.TypographyOptions{Type: theme.TypeBody, Weight: theme.WeightSemibold})
+			mygoui.Typography(c, "当前 "+appVersion, mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
 		})
-		components.Text(c, "发行说明").FontSize(design.FontHint).TextColor(t.TextMuted)
-		components.ScrollView(c, components.ScrollViewOptions{}).Grow(1).Shrink(1).MinHeight(0).Children(func() {
+		mygoui.Typography(c, "发行说明", mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
+		mygoui.ScrollArea(c, &a.updateScroll, mygoui.ScrollAreaOptions{Axis: mygoui.ScrollVertical, Label: "发行说明"}, func() {
 			markdown.View(c, a.update.notes, nil)
-		})
+		}).Grow(1).Shrink(1).MinHeight(0)
 	})
 }
 
 func (a *application) updateProgress(c *ui.Context) {
-	t := c.Theme()
+	t := theme.Colors(c)
 	value := 0.0
 	if a.update.size > 0 {
 		value = float64(a.update.downloaded) / float64(a.update.size)
 	}
 	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
-		components.Icon(c, lucide.Download()).Size(22, 22).TextColor(t.TextMuted)
-		components.Text(c, "正在下载 v"+a.update.version).FontSize(design.FontBody).TextColor(t.Text)
-		components.Text(c, formatBytes(a.update.downloaded)+" / "+formatBytes(a.update.size)).FontSize(design.FontHint).TextColor(t.TextMuted)
-		components.Progress(c, value).FillWidth()
-		components.Text(c, "下载完成后可以立即重启升级").FontSize(design.FontHint).TextColor(t.TextMuted)
+		ui.Icon(c, lucide.Download()).Size(22, 22).TextColor(t.MutedForeground)
+		mygoui.Typography(c, "正在下载 v"+a.update.version, mygoui.TypographyOptions{Type: theme.TypeBody})
+		mygoui.Typography(c, formatBytes(a.update.downloaded)+" / "+formatBytes(a.update.size), mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
+		mygoui.ProgressBar(c, mygoui.ProgressOptions{Label: "下载进度", Value: value, Max: 1})
+		mygoui.Typography(c, "下载完成后可以立即重启升级", mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
 	})
 }
 
 func (a *application) updateReadyView(c *ui.Context) {
 	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
-		components.Icon(c, lucide.Check()).Size(22, 22).TextColor(c.Theme().TextMuted)
-		components.Text(c, "更新已下载").FontSize(design.FontBody).TextColor(c.Theme().Text)
-		components.Text(c, "重启 WinBox 后完成升级").FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
-		components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
+		ui.Icon(c, lucide.Check()).Size(22, 22).TextColor(theme.Colors(c).MutedForeground)
+		mygoui.Heading(c, 5, "更新已下载")
+		mygoui.Typography(c, "重启 WinBox 后完成升级", mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
+		mygoui.Typography(c, "新版本 v"+a.update.version, mygoui.TypographyOptions{Type: theme.TypeBodySM, Muted: true})
 	})
 }
 

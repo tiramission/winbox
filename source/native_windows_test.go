@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -54,16 +55,19 @@ func TestNativeCaptureGeometry(t *testing.T) {
 			checkErr = err
 			return
 		}
+		for i, r := range screens {
+			pixels, err := winapi.Grab(r)
+			if err != nil {
+				checkErr = fmt.Errorf("capture monitor %d %v: %w", i, r, err)
+				return
+			}
+			if pixels.Bounds() != r || pixels.RGBAAt(r.Min.X, r.Min.Y).A != 255 {
+				checkErr = fmt.Errorf("capture bounds %v for monitor %d %v", pixels.Bounds(), i, r)
+				return
+			}
+			t.Logf("captured monitor %d at %v", i, r)
+		}
 		r := screens[0]
-		pixels, err := winapi.Grab(r)
-		if err != nil {
-			checkErr = err
-			return
-		}
-		if pixels.Bounds() != r || pixels.RGBAAt(r.Min.X, r.Min.Y).A != 255 {
-			checkErr = fmt.Errorf("capture bounds %v for monitor %v", pixels.Bounds(), r)
-			return
-		}
 		w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 260, Height: 200, Frameless: true, Content: ui.View(func(*ui.Context) {})})
 		defer w.Destroy()
 		hwnd := w.NativeHandle()
@@ -84,7 +88,60 @@ func TestNativeCaptureGeometry(t *testing.T) {
 			checkErr = fmt.Errorf("pointer mapped to %v at %d DPI", p, dpi)
 			return
 		}
-		t.Logf("captured %d monitor(s), tested window geometry at %d DPI with %v", len(screens), dpi, target)
+		t.Logf("tested window geometry at %d DPI with %v across %d monitor(s)", dpi, target, len(screens))
+	})
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
+}
+
+// TestNativeMonitorWindowGeometry checks physical placement and per-window DIP
+// conversion on every connected monitor without reading desktop pixels.
+func TestNativeMonitorWindowGeometry(t *testing.T) {
+	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" {
+		t.Skip("requires WINBOX_NATIVE_SMOKE=1 in a desktop session")
+	}
+	var checkErr error
+	mygo.RunOnMain(func() {
+		monitors, err := winapi.MonitorBounds()
+		if err != nil {
+			checkErr = err
+			return
+		}
+		for i, monitor := range monitors {
+			width, height := min(260, monitor.Dx()), min(200, monitor.Dy())
+			if width < 96 || height < 48 {
+				checkErr = fmt.Errorf("monitor %d is too small for pointer geometry check: %v", i, monitor)
+				return
+			}
+			target := image.Rectangle{Min: monitor.Min, Max: monitor.Min.Add(image.Pt(width, height))}
+			w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: width, Height: height, Frameless: true, Content: ui.View(func(*ui.Context) {})})
+			func() {
+				defer w.Destroy()
+				hwnd := w.NativeHandle()
+				winapi.MakePixelWindow(hwnd)
+				winapi.DisableActivation(hwnd)
+				winapi.PlacePixels(hwnd, target)
+				if actual := winapi.WindowPixels(hwnd); actual != target {
+					checkErr = fmt.Errorf("monitor %d window rectangle %v, want %v", i, actual, target)
+					return
+				}
+				dpi := winapi.DPIForWindow(hwnd)
+				if dpi == 0 {
+					checkErr = fmt.Errorf("monitor %d window has no DPI", i)
+					return
+				}
+				want := target.Min.Add(image.Pt(int(dpi), int((dpi+1)/2)))
+				if got := winapi.PointerPixels(hwnd, 96, 48); got != want {
+					checkErr = fmt.Errorf("monitor %d pointer mapped to %v at %d DPI, want %v", i, got, dpi, want)
+					return
+				}
+				t.Logf("monitor %d: %v at %d DPI; pixel placement and DIP conversion passed", i, monitor, dpi)
+			}()
+			if checkErr != nil {
+				return
+			}
+		}
 	})
 	if checkErr != nil {
 		t.Fatal(checkErr)
@@ -134,6 +191,52 @@ func TestNativeHotkeyConflictPreservesOriginal(t *testing.T) {
 	if checkErr != nil {
 		t.Fatal(checkErr)
 	}
+}
+
+func TestNativeHotkeyOpensAndFocusesLauncher(t *testing.T) {
+	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" || os.Getenv("WINBOX_NATIVE_HOTKEY") != "1" {
+		t.Skip("requires WINBOX_NATIVE_SMOKE=1 and WINBOX_NATIVE_HOTKEY=1; press the test chord in the desktop session")
+	}
+	const key = "Ctrl+Alt+Shift+F9"
+	app := application{preferences: config.Preferences{Search: config.SearchOptions{Limit: 8}}}
+	app.launcher.preferences = &app.preferences
+	registered := make(chan error, 1)
+	mygo.RunOnMain(func() { registered <- app.register(0, key) })
+	if err := <-registered; err != nil {
+		t.Skipf("test hotkey is already reserved: %v", err)
+	}
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		mygo.RunOnMain(func() {
+			mygo.GlobalShortcut.Unregister(key)
+			if app.launcher.window != nil {
+				app.launcher.window.Hide()
+				app.launcher.window.Destroy()
+				app.launcher.window = nil
+			}
+			close(done)
+		})
+		<-done
+	})
+
+	t.Logf("press %s in the WinBox desktop now", key)
+	deadline := time.Now().Add(30 * time.Second)
+	var visible, focused bool
+	for time.Now().Before(deadline) {
+		state := make(chan [2]bool, 1)
+		mygo.RunOnMain(func() {
+			w := app.launcher.window
+			state <- [2]bool{w != nil && w.IsVisible(), w != nil && w.IsFocused()}
+		})
+		result := <-state
+		visible, focused = result[0], result[1]
+		if visible && focused {
+			t.Log("registered global hotkey opened and focused the launcher")
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("registered hotkey did not open and focus launcher: visible=%v focused=%v", visible, focused)
 }
 
 func TestNativeShellImage(t *testing.T) {
