@@ -249,6 +249,10 @@ func (a *application) settingsItem(c *ui.Context, item components.SettingsItem) 
 	t := c.Theme()
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceL).
 		Padding(design.SpaceM, 0).Children(func() {
+		if item.Leading != nil {
+			badge := ui.Box(c).Size(30, 30).Shrink(0).Radius(design.RadiusControl).Center().Background(t.Accent.Alpha(0.08))
+			badge.Children(func() { item.Leading(c) })
+		}
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 			components.Text(c, item.Title).FontSize(design.FontBody).TextColor(t.Text).Wrap()
 			if item.Description != "" {
@@ -299,7 +303,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 					Build: func(c *ui.Context) { a.featureShortcut(c, 0) }},
 			}},
 			{ID: "sources", Title: "搜索源", Items: []components.SettingsItem{
-				{ID: "start-menu", Title: "开始菜单应用", Description: "开始菜单里的 .lnk 快捷方式", Keywords: []string{"搜索源", "开始菜单", "应用", "start"},
+				{ID: "start-menu", Title: "开始菜单应用", Description: "开始菜单里的 .lnk 快捷方式", Keywords: []string{"搜索源", "开始菜单", "应用", "start"}, Leading: settingLeadingIcon(lucide.PanelsTopLeft),
 					Build: func(c *ui.Context) {
 						a.settingSwitch(c, a.preferences.Search.StartMenu, "开始菜单应用", func(v bool) {
 							next := a.preferences
@@ -307,7 +311,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 							a.applySearch(next)
 						})
 					}},
-				{ID: "uwp", Title: "打包应用", Description: "索引 Windows 中已注册的打包应用", Keywords: []string{"搜索源", "uwp", "商店", "packaged", "打包应用"},
+				{ID: "uwp", Title: "打包应用", Description: "索引 Windows 中已注册的打包应用", Keywords: []string{"搜索源", "uwp", "商店", "packaged", "打包应用"}, Leading: settingLeadingIcon(lucide.Boxes),
 					Build: func(c *ui.Context) {
 						a.settingSwitch(c, a.preferences.Search.UWP, "打包应用", func(v bool) {
 							next := a.preferences
@@ -315,7 +319,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 							a.applySearch(next)
 						})
 					}},
-				{ID: "url", Title: "网址", Description: "输入完整网址时直接打开", Keywords: []string{"搜索源", "网址", "url", "http"},
+				{ID: "url", Title: "网址", Description: "输入完整网址时直接打开", Keywords: []string{"搜索源", "网址", "url", "http"}, Leading: settingLeadingIcon(lucide.Globe),
 					Build: func(c *ui.Context) {
 						a.settingSwitch(c, a.preferences.Search.URL, "网址", func(v bool) {
 							next := a.preferences
@@ -323,7 +327,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 							a.applySearch(next)
 						})
 					}},
-				{ID: "path", Title: "本地路径", Description: "输入绝对路径时直接打开", Keywords: []string{"搜索源", "路径", "path", "文件夹"},
+				{ID: "path", Title: "本地路径", Description: "输入绝对路径时直接打开", Keywords: []string{"搜索源", "路径", "path", "文件夹"}, Leading: settingLeadingIcon(lucide.Folder),
 					Build: func(c *ui.Context) {
 						a.settingSwitch(c, a.preferences.Search.Path, "本地路径", func(v bool) {
 							next := a.preferences
@@ -331,7 +335,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 							a.applySearch(next)
 						})
 					}},
-				{ID: "history", Title: "最近使用排序", Description: "同分结果按最近打开的时间排序", Keywords: []string{"搜索源", "最近", "历史", "排序"},
+				{ID: "history", Title: "最近使用排序", Description: "同分结果按最近打开的时间排序", Keywords: []string{"搜索源", "最近", "历史", "排序"}, Leading: settingLeadingIcon(lucide.Clock3),
 					Build: func(c *ui.Context) {
 						a.settingSwitch(c, a.preferences.Search.History, "最近使用排序", func(v bool) {
 							next := a.preferences
@@ -399,6 +403,12 @@ func (a *application) settingSwitch(c *ui.Context, enabled bool, label string, u
 	row := components.Switch(c, &value, label, components.SwitchOptions{HideLabel: true})
 	if value != enabled {
 		row.SetChanged().OnChange(func() { update(value) })
+	}
+}
+
+func settingLeadingIcon(icon func() *ui.SVG) func(*ui.Context) {
+	return func(c *ui.Context) {
+		components.Icon(c, icon).Size(18, 18).TextColor(c.Theme().Accent)
 	}
 }
 

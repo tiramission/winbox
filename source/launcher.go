@@ -334,6 +334,34 @@ func iconFor(kind string) func() *ui.SVG {
 	return lucide.AppWindow
 }
 
+func sourceIcon(source string) func() *ui.SVG {
+	switch source {
+	case sourceStartMenu:
+		return lucide.PanelsTopLeft
+	case sourceAppsFolder:
+		return lucide.Boxes
+	case sourceDirect:
+		return lucide.Keyboard
+	default:
+		return lucide.CircleQuestionMark
+	}
+}
+
+func kindIcon(kind string) func() *ui.SVG {
+	switch kind {
+	case kindApp:
+		return lucide.AppWindow
+	case kindURL:
+		return lucide.Globe
+	case kindPath:
+		return lucide.Folder
+	case kindUWP:
+		return lucide.Package
+	default:
+		return lucide.AppWindow
+	}
+}
+
 func kindLabel(kind string) string {
 	switch kind {
 	case kindApp:
@@ -471,10 +499,8 @@ func (l *launcher) view(c *ui.Context) {
 					})
 					ui.Spacer(c)
 					ui.Row(c).Gap(design.SpaceXS).Children(func() {
-						sourceTag := design.Tag(c, sourceLabel(item.Source), design.TagSource)
-						components.Tooltip(c, sourceTag, sourceDescription(item.Source))
-						kindTag := design.Tag(c, kindLabel(item.Kind), design.TagKind)
-						components.Tooltip(c, kindTag, kindDescription(item.Kind))
+						l.resultMarker(c, sourceIcon(item.Source), "来源："+sourceLabel(item.Source), sourceDescription(item.Source), t.Accent.Alpha(0.09))
+						l.resultMarker(c, kindIcon(item.Kind), "类型："+kindLabel(item.Kind), kindDescription(item.Kind), t.Text.Alpha(0.055))
 					})
 				})
 			}).Fill()
@@ -498,6 +524,15 @@ func (l *launcher) view(c *ui.Context) {
 			}
 			l.hint(c, "Ctrl+D", "详情 "+detailState)
 		})
+	})
+}
+
+func (l *launcher) resultMarker(c *ui.Context, icon func() *ui.SVG, label, description string, background ui.Color) {
+	t := c.Theme()
+	badge := ui.Box(c).Size(25, 25).Shrink(0).Radius(design.RadiusControl).Center().Background(background)
+	badge.Children(func() {
+		glyph := components.Icon(c, icon).Size(15, 15).TextColor(t.TextMuted).Label(label)
+		components.Tooltip(c, glyph, description)
 	})
 }
 
