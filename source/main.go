@@ -9,15 +9,18 @@ import (
 	"image/png"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/theme"
+	"golang.org/x/sys/windows"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -30,7 +33,7 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.5.3"
+const appVersion = "0.5.4"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
@@ -39,26 +42,31 @@ type trayItems struct {
 }
 
 type application struct {
-	preferences    config.Preferences
-	path           string
-	runtimeKeys    [2]string
-	problems       [2]string
-	startupProblem string
-	recording      int
-	tray           *mygo.Tray
-	trayMenu       trayItems
-	settings       *mygo.Window
-	settingsState  components.SettingsState
-	guide          *mygo.Window
-	toastMessage   string
-	toastKind      string
-	launcher       launcher
-	screen         capture
-	update         updateState
-	pending        *mygo.Update
-	updateWindow   *mygo.Window
-	updateCancel   context.CancelFunc
-	refreshCancel  context.CancelFunc
+	preferences      config.Preferences
+	path             string
+	runtimeKeys      [2]string
+	commandKeys      map[string]string
+	commandProblems  map[string]string
+	problems         [2]string
+	startupProblem   string
+	recording        int
+	recordingHotkey  string
+	editingHotkey    *config.CommandHotkey
+	editingNewHotkey bool
+	tray             *mygo.Tray
+	trayMenu         trayItems
+	settings         *mygo.Window
+	settingsState    components.SettingsState
+	guide            *mygo.Window
+	toastMessage     string
+	toastKind        string
+	launcher         launcher
+	screen           capture
+	update           updateState
+	pending          *mygo.Update
+	updateWindow     *mygo.Window
+	updateCancel     context.CancelFunc
+	refreshCancel    context.CancelFunc
 }
 
 func main() {
@@ -110,6 +118,11 @@ func main() {
 		}
 		a.screen.closeSelection()
 		for _, key := range a.runtimeKeys {
+			if key != "" {
+				mygo.GlobalShortcut.Unregister(key)
+			}
+		}
+		for _, key := range a.commandKeys {
 			if key != "" {
 				mygo.GlobalShortcut.Unregister(key)
 			}
@@ -189,6 +202,18 @@ func (a *application) start() error {
 			continue
 		}
 		a.runtimeKeys[i] = entry.Key
+	}
+	a.commandKeys = make(map[string]string)
+	a.commandProblems = make(map[string]string)
+	for _, entry := range a.preferences.CommandHotkeys {
+		if !entry.Enabled {
+			continue
+		}
+		if err := a.registerCommandHotkey(entry.ID, entry.Key); err != nil {
+			a.commandProblems[entry.ID] = "快捷键不可用，请修改或检查冲突。"
+			continue
+		}
+		a.commandKeys[entry.ID] = entry.Key
 	}
 	a.screen.magnifier = a.preferences.Magnifier
 	a.screen.changed = a.syncTray
@@ -274,6 +299,47 @@ func (a *application) register(i int, key string) error {
 		}
 		if err := a.screen.begin(); err != nil {
 			a.reportCaptureError(err)
+		}
+	})
+}
+
+func (a *application) registerCommandHotkey(id, key string) error {
+	return mygo.GlobalShortcut.Register(key, func() { a.executeCommandHotkey(id) })
+}
+
+func (a *application) executeCommandHotkey(id string) {
+	for _, entry := range a.preferences.CommandHotkeys {
+		if entry.ID == id && entry.Enabled {
+			command, name := entry.Command, entry.Name
+			go a.runCommand(command, name)
+			return
+		}
+	}
+}
+
+func (a *application) runCommand(command, name string) {
+	process := exec.Command("cmd.exe")
+	// cmd.exe strips the outer quotes with /s. Its shell syntax must reach
+	// it verbatim, including quotes around executable paths and arguments.
+	process.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine:       `cmd.exe /d /s /c "` + command + `"`,
+		HideWindow:    true,
+		CreationFlags: windows.CREATE_NO_WINDOW,
+	}
+	if err := process.Start(); err != nil {
+		a.commandError(name, err)
+		return
+	}
+	if err := process.Wait(); err != nil {
+		a.commandError(name, err)
+	}
+}
+
+func (a *application) commandError(name string, err error) {
+	mygo.RunOnMain(func() {
+		a.toastMessage, a.toastKind = fmt.Sprintf("无法执行「%s」：%v", name, err), "danger"
+		if a.settings != nil {
+			a.settings.Invalidate()
 		}
 	})
 }

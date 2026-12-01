@@ -229,11 +229,14 @@ func TestPreferencesOverwriteAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Features[1] = config.Feature{Enabled: false, Key: "Ctrl+Shift+F2"}
+	p.CommandHotkeys = append(p.CommandHotkeys, config.CommandHotkey{
+		ID: "custom-test", Name: "记事本", Key: "Ctrl+Alt+N", Command: "notepad.exe", Enabled: true,
+	})
 	if err = config.Save(path, p); err != nil {
 		t.Fatal(err)
 	}
 	got, err := config.Load(path)
-	if err != nil || got != p {
+	if err != nil || !reflect.DeepEqual(got, p) {
 		t.Fatalf("reload got %#v, %v", got, err)
 	}
 }
@@ -327,13 +330,13 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 		p.Features[1].Key = "Ctrl+Shift+F1"
 		before := p.Features
 		a := application{preferences: p}
-		a.settingsState.Category = categoryLauncher
+		a.settingsState.Category = categoryHotkeys
 		tt := ui.NewTester(a.settingsView, 780, 660)
 		tt.SetDark(dark)
-		if err := tt.Click("Alt+Space"); err != nil {
+		if err := tt.Click("修改快捷键，当前为 " + p.Features[0].Key); err != nil {
 			t.Fatal(err)
 		}
-		if !tt.HasText("按下组合键…") {
+		if !tt.HasText("请按键…") {
 			t.Fatalf("dark=%v: shortcut recording was not shown", dark)
 		}
 		tt.Key(ui.Ctrl|ui.Shift, ui.KeyF1)

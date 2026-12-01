@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -19,6 +20,7 @@ const (
 	categoryGeneral  = "general"
 	categoryLauncher = "launcher"
 	categoryCapture  = "capture"
+	categoryHotkeys  = "hotkeys"
 	categoryAbout    = "about"
 )
 
@@ -32,8 +34,14 @@ func (a *application) showSettings() {
 		winapi.RoundWindow(a.settings.NativeHandle())
 		winapi.TrimCaption(a.settings.NativeHandle())
 		design.FadeIn(a.settings)
-		a.settings.OnClosed(func() { a.settings = nil; a.recording = 0 })
-		a.settings.OnBlur(func() { a.recording = 0 })
+		a.settings.OnClosed(func() {
+			a.settings = nil
+			a.recording = 0
+			a.recordingHotkey = ""
+			a.editingHotkey = nil
+			a.editingNewHotkey = false
+		})
+		a.settings.OnBlur(func() { a.recording = 0; a.recordingHotkey = "" })
 	}
 	a.settings.Show()
 	a.settings.Focus()
@@ -43,18 +51,23 @@ func (a *application) settingsView(c *ui.Context) {
 	design.ApplyVibrant(c)
 	root := ui.Row(c).Fill()
 	root.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind != ui.InputKeyDown || a.recording == 0 {
+		if ev.Kind != ui.InputKeyDown || a.recording == 0 && a.recordingHotkey == "" {
 			return
 		}
 		if ev.Key == ui.KeyEscape {
 			a.recording = 0
+			a.recordingHotkey = ""
 			return
 		}
 		key := shortcutText(ev.Key, ev.Mods)
 		if key == "" {
 			return
 		}
-		a.recordShortcut(key)
+		if a.recording != 0 {
+			a.recordShortcut(key)
+		} else {
+			a.recordCommandShortcut(key)
+		}
 	})
 	root.Children(func() {
 		a.settingsSidebar(c)
@@ -246,6 +259,10 @@ func (a *application) settingsCard(c *ui.Context, title string, items []componen
 // settingsItem is one row: what the setting does on the left, its control on
 // the right.
 func (a *application) settingsItem(c *ui.Context, item components.SettingsItem) {
+	if item.Content != nil {
+		item.Content(c)
+		return
+	}
 	t := c.Theme()
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceL).
 		Padding(design.SpaceM, 0).Children(func() {
@@ -265,6 +282,322 @@ func (a *application) settingsItem(c *ui.Context, item components.SettingsItem) 
 	})
 }
 
+func (a *application) commandHotkeysView(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS).Padding(design.SpaceS, 0).Children(func() {
+			components.Text(c, "全局快捷键").FontSize(design.FontBody).Bold().Grow(1)
+			button := components.Button(c, "", components.ButtonSecondary).Label("添加快捷键").Shrink(0)
+			button.Disabled(a.editingHotkey != nil).OnClick(a.addCommandHotkey)
+			button.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(design.SpaceXS).Children(func() {
+					components.Icon(c, lucide.Plus).Size(14, 14)
+					components.Text(c, "添加快捷键").SingleLine()
+				})
+			})
+		})
+		if a.editingHotkey != nil && a.editingNewHotkey {
+			a.commandHotkeyEditor(c, a.editingHotkey)
+		}
+		for _, entry := range a.preferences.CommandHotkeys {
+			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.7))
+			if a.editingHotkey != nil && a.editingHotkey.ID == entry.ID {
+				a.commandHotkeyEditor(c, a.editingHotkey)
+			} else {
+				a.commandHotkeyRow(c, entry)
+			}
+		}
+	})
+}
+
+func (a *application) commandHotkeyRow(c *ui.Context, entry config.CommandHotkey) {
+	t := c.Theme()
+	builtIn := entry.ID == config.WindowsTerminalHotkeyID
+	icon := lucide.Command
+	if builtIn {
+		icon = lucide.Terminal
+	}
+	ui.Column(c).Key(entry.ID).FillWidth().MinWidth(0).Padding(design.SpaceM, 0).Gap(design.SpaceXS).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(30, 30).Shrink(0).Margin(0, design.SpaceS, 0, 0).Radius(design.RadiusControl).Center().Background(t.Accent.Alpha(0.08)).Children(func() {
+				components.Icon(c, icon).Size(16, 16).TextColor(t.Accent)
+			})
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.SpaceXS).AlignItems(ui.Center).Children(func() {
+					components.Text(c, entry.Name).FontSize(design.FontBody).Bold().Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+					if builtIn {
+						components.Text(c, "内置").FontSize(design.FontHint).TextColor(t.TextMuted).Shrink(0)
+					}
+				})
+				line := components.Text(c, entry.Command).FontSize(design.FontHint).TextColor(t.TextMuted).FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
+				components.Tooltip(c, line, entry.Command)
+			})
+			design.Keycap(c, entry.Key).Shrink(0)
+			enabled := entry.Enabled
+			switchRow := components.Switch(c, &enabled, "启用「"+entry.Name+"」", components.SwitchOptions{HideLabel: true, Compact: true}).Shrink(0)
+			if enabled != entry.Enabled {
+				switchRow.SetChanged().OnChange(func() { a.toggleCommandHotkey(entry.ID) })
+			}
+			more := components.IconButton(c, lucide.Ellipsis(), entry.Name+"的操作", components.IconButtonPlain).Shrink(0)
+			components.MenuButton(c, more, func(m *components.Menu) {
+				if m.Item("编辑").Disabled(a.editingHotkey != nil).Chosen() {
+					a.editCommandHotkey(entry.ID)
+				}
+				if builtIn {
+					if m.Item("恢复默认").Chosen() {
+						a.resetWindowsTerminalHotkey()
+					}
+				} else if m.Item("删除").Chosen() {
+					a.deleteCommandHotkey(entry.ID)
+				}
+			})
+		})
+		if problem := a.commandProblems[entry.ID]; problem != "" {
+			components.Text(c, problem).FontSize(design.FontHint).TextColor(t.Danger).Wrap()
+		}
+	})
+}
+
+func (a *application) commandHotkeyEditor(c *ui.Context, draft *config.CommandHotkey) {
+	t := c.Theme()
+	ui.Column(c).Key(draft.ID+"-editor").FillWidth().MinWidth(0).Padding(design.SpaceM, 0).Children(func() {
+		title := "编辑快捷键"
+		if a.editingNewHotkey {
+			title = "新建快捷键"
+		}
+		ui.Column(c).FillWidth().MinWidth(0).Padding(design.SpaceM).Gap(design.SpaceM).Radius(design.RadiusControl).
+			Background(t.Accent.Alpha(0.04)).Border(1, t.Border).Children(func() {
+			components.Text(c, title).FontSize(design.FontBody).Bold()
+			ui.Column(c).FillWidth().Gap(design.SpaceXS).Children(func() {
+				components.Text(c, "名称").FontSize(design.FontHint).TextColor(t.TextMuted)
+				components.TextBox(c, &draft.Name, components.TextBoxOptions{}).Label("名称").Placeholder("例如：Windows 终端").FillWidth().MinWidth(0)
+			})
+			ui.Column(c).FillWidth().Gap(design.SpaceXS).Children(func() {
+				components.Text(c, "程序或命令").FontSize(design.FontHint).TextColor(t.TextMuted)
+				components.TextBox(c, &draft.Command, components.TextBoxOptions{}).Label("程序或命令").Placeholder("例如：wt -w 0 -F").FillWidth().MinWidth(0)
+			})
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS).Children(func() {
+				components.Text(c, "快捷键").FontSize(design.FontHint).TextColor(t.TextMuted).Grow(1)
+				shortcutEditButton(c, draft.Key, a.recordingHotkey == draft.ID).OnClick(func() {
+					a.recording = 0
+					a.recordingHotkey = draft.ID
+				})
+			})
+			if problem := a.commandProblems[draft.ID]; problem != "" {
+				components.Text(c, problem).FontSize(design.FontHint).TextColor(t.Danger).Wrap()
+			}
+			ui.Row(c).FillWidth().Gap(design.SpaceS).Children(func() {
+				ui.Spacer(c)
+				components.Button(c, "取消", components.ButtonGhost).OnClick(a.cancelCommandHotkeyEdit)
+				components.Button(c, "保存", components.ButtonPrimary).OnClick(a.saveCommandHotkeyDraft)
+			})
+		})
+	})
+}
+
+func (a *application) addCommandHotkey() {
+	a.editingHotkey = &config.CommandHotkey{ID: fmt.Sprintf("custom-%d", time.Now().UnixNano()), Name: "新快捷键", Enabled: true}
+	a.editingNewHotkey = true
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) editCommandHotkey(id string) {
+	for _, entry := range a.preferences.CommandHotkeys {
+		if entry.ID == id {
+			draft := entry
+			a.editingHotkey = &draft
+			a.editingNewHotkey = false
+			a.recordingHotkey = ""
+			if a.settings != nil {
+				a.settings.Invalidate()
+			}
+			return
+		}
+	}
+}
+
+func (a *application) cancelCommandHotkeyEdit() {
+	a.recordingHotkey = ""
+	a.editingHotkey = nil
+	a.editingNewHotkey = false
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) recordCommandShortcut(key string) {
+	if a.editingHotkey == nil {
+		return
+	}
+	a.editingHotkey.Key = key
+	a.recordingHotkey = ""
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) saveCommandHotkeyDraft() {
+	if a.editingHotkey == nil {
+		return
+	}
+	entry := *a.editingHotkey
+	entry.Name = strings.TrimSpace(entry.Name)
+	entry.Command = strings.TrimSpace(entry.Command)
+	if entry.Name == "" || entry.Key == "" || entry.Command == "" {
+		a.commandProblems[entry.ID] = "请填写名称、程序或命令，并录入快捷键。"
+		if a.settings != nil {
+			a.settings.Invalidate()
+		}
+		return
+	}
+	if entry.Enabled && a.shortcutConflict(entry.Key, -1, entry.ID) {
+		a.commandProblems[entry.ID] = "此快捷键已用于其他功能或命令。"
+		if a.settings != nil {
+			a.settings.Invalidate()
+		}
+		return
+	}
+	if err := a.applyCommandHotkey(entry); err != nil {
+		a.commandProblems[entry.ID] = "无法应用快捷键：" + err.Error()
+		if a.settings != nil {
+			a.settings.Invalidate()
+		}
+		return
+	}
+	delete(a.commandProblems, entry.ID)
+	a.editingHotkey = nil
+	a.editingNewHotkey = false
+	a.recordingHotkey = ""
+	a.toastMessage, a.toastKind = "快捷键已保存", "success"
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) applyCommandHotkey(entry config.CommandHotkey) error {
+	next := a.preferences
+	next.CommandHotkeys = append([]config.CommandHotkey(nil), a.preferences.CommandHotkeys...)
+	found := false
+	for i := range next.CommandHotkeys {
+		if next.CommandHotkeys[i].ID == entry.ID {
+			next.CommandHotkeys[i] = entry
+			found = true
+			break
+		}
+	}
+	if !found {
+		next.CommandHotkeys = append(next.CommandHotkeys, entry)
+	}
+	oldKey := a.commandKeys[entry.ID]
+	newKey := ""
+	if entry.Enabled {
+		newKey = entry.Key
+	}
+	if err := config.ChangeRegistration(oldKey, newKey,
+		func(key string) error { return a.registerCommandHotkey(entry.ID, key) },
+		mygo.GlobalShortcut.Unregister,
+		func() error { return config.Save(a.path, next) }); err != nil {
+		return err
+	}
+	a.preferences = next
+	if a.commandKeys == nil {
+		a.commandKeys = make(map[string]string)
+	}
+	if newKey == "" {
+		delete(a.commandKeys, entry.ID)
+	} else {
+		a.commandKeys[entry.ID] = newKey
+	}
+	return nil
+}
+
+func (a *application) toggleCommandHotkey(id string) {
+	for _, entry := range a.preferences.CommandHotkeys {
+		if entry.ID == id {
+			entry.Enabled = !entry.Enabled
+			if entry.Enabled && a.shortcutConflict(entry.Key, -1, id) {
+				a.commandProblems[id] = "此快捷键已用于其他功能或命令。"
+				return
+			}
+			if err := a.applyCommandHotkey(entry); err != nil {
+				a.commandProblems[id] = "无法应用快捷键：" + err.Error()
+			} else {
+				delete(a.commandProblems, id)
+				a.toastMessage, a.toastKind = "快捷键已更新", "success"
+			}
+			if a.settings != nil {
+				a.settings.Invalidate()
+			}
+			return
+		}
+	}
+}
+
+func (a *application) deleteCommandHotkey(id string) {
+	for _, entry := range a.preferences.CommandHotkeys {
+		if entry.ID == id && entry.ID == config.WindowsTerminalHotkeyID {
+			return
+		}
+	}
+	next := a.preferences
+	next.CommandHotkeys = make([]config.CommandHotkey, 0, len(a.preferences.CommandHotkeys))
+	for _, entry := range a.preferences.CommandHotkeys {
+		if entry.ID != id {
+			next.CommandHotkeys = append(next.CommandHotkeys, entry)
+		}
+	}
+	if len(next.CommandHotkeys) == len(a.preferences.CommandHotkeys) {
+		return
+	}
+	if err := config.Save(a.path, next); err != nil {
+		a.commandProblems[id] = "无法删除快捷键：" + err.Error()
+		return
+	}
+	if key := a.commandKeys[id]; key != "" {
+		mygo.GlobalShortcut.Unregister(key)
+	}
+	delete(a.commandKeys, id)
+	delete(a.commandProblems, id)
+	a.preferences = next
+	a.toastMessage, a.toastKind = "快捷键已删除", "success"
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) resetWindowsTerminalHotkey() {
+	entry := config.DefaultCommandHotkeys()[0]
+	if a.shortcutConflict(entry.Key, -1, entry.ID) {
+		a.commandProblems[entry.ID] = "Ctrl+T 已用于其他功能或命令。"
+		return
+	}
+	if err := a.applyCommandHotkey(entry); err != nil {
+		a.commandProblems[entry.ID] = "无法恢复默认：" + err.Error()
+	} else {
+		delete(a.commandProblems, entry.ID)
+		a.toastMessage, a.toastKind = "Windows 终端快捷键已恢复默认", "success"
+	}
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) shortcutConflict(key string, featureIndex int, hotkeyID string) bool {
+	for i, entry := range a.preferences.Features {
+		if i != featureIndex && strings.EqualFold(entry.Key, key) {
+			return true
+		}
+	}
+	for _, entry := range a.preferences.CommandHotkeys {
+		if entry.ID != hotkeyID && entry.Enabled && strings.EqualFold(entry.Key, key) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *application) settingsCategories(c *ui.Context) []components.SettingsCategory {
 	return []components.SettingsCategory{
 		{ID: categoryGeneral, Title: "常规", Icon: lucide.Settings(), Groups: []components.SettingsGroup{
@@ -277,14 +610,14 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 					Build: func(c *ui.Context) {
 						ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
 							design.Keycap(c, a.preferences.Features[0].Key)
-							components.Button(c, "修改", components.ButtonGhost).Label("修改快速运行快捷键").OnClick(func() { a.openCategory(categoryLauncher) })
+							components.Button(c, "管理", components.ButtonGhost).Label("管理快捷键").OnClick(func() { a.openCategory(categoryHotkeys) })
 						})
 					}},
 				{ID: "shortcut-capture", Title: "截图贴图", Description: "框选屏幕", Keywords: []string{"快捷键", "热键", "截图"},
 					Build: func(c *ui.Context) {
 						ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
 							design.Keycap(c, a.preferences.Features[1].Key)
-							components.Button(c, "修改", components.ButtonGhost).Label("修改截图快捷键").OnClick(func() { a.openCategory(categoryCapture) })
+							components.Button(c, "管理", components.ButtonGhost).Label("管理快捷键").OnClick(func() { a.openCategory(categoryHotkeys) })
 						})
 					}},
 			}},
@@ -299,8 +632,6 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			{ID: "launcher", Title: "", Items: []components.SettingsItem{
 				{ID: "enabled", Title: "启用", Description: "按快捷键搜索应用、网址或本地路径", Keywords: []string{"启用", "开关"},
 					Build: func(c *ui.Context) { a.featureSwitch(c, 0) }},
-				{ID: "shortcut", Title: "快捷键", Description: "点击后按下新组合，Esc 取消", Keywords: []string{"快捷键", "热键"},
-					Build: func(c *ui.Context) { a.featureShortcut(c, 0) }},
 			}},
 			{ID: "sources", Title: "搜索源", Items: []components.SettingsItem{
 				{ID: "start-menu", Title: "开始菜单应用", Description: "开始菜单里的 .lnk 快捷方式", Keywords: []string{"搜索源", "开始菜单", "应用", "start"}, Leading: settingLeadingIcon(lucide.PanelsTopLeft),
@@ -367,10 +698,17 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			{ID: "capture", Title: "", Items: []components.SettingsItem{
 				{ID: "enabled", Title: "启用", Description: "按快捷键框选屏幕，复制或贴到窗口上方", Keywords: []string{"启用", "开关"},
 					Build: func(c *ui.Context) { a.featureSwitch(c, 1) }},
-				{ID: "shortcut", Title: "快捷键", Description: "点击后按下新组合，Esc 取消", Keywords: []string{"快捷键", "热键"},
-					Build: func(c *ui.Context) { a.featureShortcut(c, 1) }},
 				{ID: "magnifier", Title: "放大镜", Description: "框选时在光标旁显示放大视图", Keywords: []string{"放大镜", "magnifier"},
 					Build: func(c *ui.Context) { a.settingSwitch(c, a.preferences.Magnifier, "放大镜", a.updateMagnifier) }},
+			}},
+		}},
+		{ID: categoryHotkeys, Title: "快捷键管理", Icon: lucide.Keyboard(), Groups: []components.SettingsGroup{
+			{ID: "features", Title: "WinBox 功能", Items: []components.SettingsItem{
+				{ID: "launcher", Title: "快速运行", Description: "唤起应用搜索窗口", Keywords: []string{"快捷键", "热键", "快速运行", "launcher"}, Leading: settingLeadingIcon(lucide.Search), Build: func(c *ui.Context) { a.featureShortcut(c, 0) }},
+				{ID: "capture", Title: "截图贴图", Description: "开始屏幕框选", Keywords: []string{"快捷键", "热键", "截图", "capture"}, Leading: settingLeadingIcon(lucide.Scan), Build: func(c *ui.Context) { a.featureShortcut(c, 1) }},
+			}},
+			{ID: "commands", Title: "程序与命令", Items: []components.SettingsItem{
+				{ID: "command-hotkeys", Title: "快捷键列表", Description: "使用全局快捷键启动程序或命令", Keywords: []string{"命令", "程序", "终端", "自定义快捷键", "wt"}, Content: func(c *ui.Context) { a.commandHotkeysView(c) }},
 			}},
 		}},
 		{ID: categoryAbout, Title: "关于与更新", Icon: lucide.Info(), Groups: []components.SettingsGroup{
@@ -426,17 +764,39 @@ func (a *application) featureSwitch(c *ui.Context, index int) {
 
 func (a *application) featureShortcut(c *ui.Context, index int) {
 	entry := a.preferences.Features[index]
-	label := entry.Key
-	if a.recording == index+1 {
-		label = "按下组合键…"
-	}
-	ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-		components.Button(c, label, components.ButtonSecondary).Label("快捷键，点击后按下新组合").OnClick(func() { a.recording = index + 1 })
-		components.Button(c, "恢复默认", components.ButtonGhost).OnClick(func() { a.resetFeature(index) })
+	ui.Column(c).Shrink(0).MaxWidth(180).AlignItems(ui.End).Gap(design.SpaceXS).Children(func() {
+		ui.Row(c).Gap(design.SpaceXS).AlignItems(ui.Center).Children(func() {
+			shortcutEditButton(c, entry.Key, a.recording == index+1).OnClick(func() {
+				a.recordingHotkey = ""
+				a.recording = index + 1
+			})
+			components.IconButton(c, lucide.RotateCcw(), "恢复默认快捷键", components.IconButtonPlain).OnClick(func() { a.resetFeature(index) })
+		})
+		if problem := a.problems[index]; problem != "" {
+			components.Text(c, problem).FontSize(design.FontHint).TextColor(c.Theme().Danger).Wrap()
+		}
 	})
-	if a.problems[index] != "" {
-		components.Text(c, a.problems[index]).FontSize(design.FontHint).TextColor(c.Theme().Danger).Wrap()
+}
+
+func shortcutEditButton(c *ui.Context, key string, recording bool) ui.Element {
+	label, accessibleName := key, "修改快捷键，当前为 "+key
+	switch {
+	case recording:
+		label, accessibleName = "请按键…", "等待录入快捷键，按 Esc 取消"
+	case key == "":
+		label, accessibleName = "录入…", "录入快捷键"
 	}
+	button := components.Button(c, "", components.ButtonOutline).Label(accessibleName).
+		MinHeight(design.KeycapHeight+design.SpaceS).MinWidth(design.KeycapMinWidth+design.SpaceS).
+		Padding(0, design.SpaceS).Radius(design.RadiusControl).Center()
+	if recording {
+		t := c.Theme()
+		button.Background(t.Accent.Alpha(0.08)).Border(1, t.Accent)
+	}
+	button.Children(func() {
+		components.Text(c, label).FontSize(design.FontKeycap).SingleLine()
+	})
+	return button
 }
 
 func (a *application) limitSelect(c *ui.Context) {
@@ -602,14 +962,20 @@ func (a *application) resetAll() {
 }
 
 func (a *application) updateFeature(i int, entry config.Feature) {
-	if strings.EqualFold(entry.Key, a.preferences.Features[1-i].Key) {
-		a.problems[i] = "此快捷键已用于另一个功能。"
-		return
+	if entry.Enabled {
+		if strings.EqualFold(entry.Key, a.preferences.Features[1-i].Key) {
+			a.problems[i] = "此快捷键已用于另一个功能。"
+			return
+		}
+		if a.shortcutConflict(entry.Key, i, "") {
+			a.problems[i] = "此快捷键已用于其他命令。"
+			return
+		}
 	}
 	next := a.preferences
 	next.Features[i] = entry
 	key := ""
-	if entry.Enabled || entry.Key != a.preferences.Features[i].Key {
+	if entry.Enabled {
 		key = entry.Key
 	}
 	err := config.ChangeRegistration(a.runtimeKeys[i], key, func(k string) error { return a.register(i, k) }, mygo.GlobalShortcut.Unregister, func() error { return config.Save(a.path, next) })

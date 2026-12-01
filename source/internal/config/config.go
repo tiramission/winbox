@@ -42,6 +42,36 @@ type Feature struct {
 	Key     string `json:"key"`
 }
 
+const WindowsTerminalHotkeyID = "windows-terminal"
+
+// CommandHotkey launches a configured program or shell command globally.
+type CommandHotkey struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Key     string `json:"key"`
+	Command string `json:"command"`
+	Enabled bool   `json:"enabled"`
+}
+
+// DefaultCommandHotkeys returns the built-in Windows Terminal shortcut.
+func DefaultCommandHotkeys() []CommandHotkey {
+	return []CommandHotkey{{
+		ID: WindowsTerminalHotkeyID, Name: "Windows 终端", Key: "Ctrl+T",
+		Command: "wt -w 0 -F", Enabled: true,
+	}}
+}
+
+// NormalizeCommandHotkeys keeps the built-in terminal shortcut available on
+// upgrades while preserving user choices and custom entries.
+func NormalizeCommandHotkeys(hotkeys []CommandHotkey) []CommandHotkey {
+	for _, hotkey := range hotkeys {
+		if hotkey.ID == WindowsTerminalHotkeyID {
+			return hotkeys
+		}
+	}
+	return append(hotkeys, DefaultCommandHotkeys()...)
+}
+
 // SearchOptions picks which launcher sources are indexed and how many results
 // the window shows.
 type SearchOptions struct {
@@ -61,17 +91,18 @@ var LimitChoices = []int{5, 8, 12}
 
 // Preferences is everything WinBox keeps between launches.
 type Preferences struct {
-	Startup           bool          `json:"startup"`
-	Welcome           bool          `json:"welcome"`
-	Magnifier         bool          `json:"magnifier"`
-	AutoUpdate        bool          `json:"autoUpdate"`
-	HideResultDetails bool          `json:"hideResultDetails,omitempty"`
-	SkippedVersion    string        `json:"skippedVersion"`
-	LastCheck         int64         `json:"lastCheck"`
-	Search            SearchOptions `json:"search"`
-	AppRefreshSeconds int           `json:"appRefreshSeconds"`
-	AppRefreshHours   int           `json:"appRefreshHours,omitempty"` // Legacy setting, migrated by Load.
-	Features          [2]Feature    `json:"features"`
+	Startup           bool            `json:"startup"`
+	Welcome           bool            `json:"welcome"`
+	Magnifier         bool            `json:"magnifier"`
+	AutoUpdate        bool            `json:"autoUpdate"`
+	HideResultDetails bool            `json:"hideResultDetails,omitempty"`
+	SkippedVersion    string          `json:"skippedVersion"`
+	LastCheck         int64           `json:"lastCheck"`
+	Search            SearchOptions   `json:"search"`
+	AppRefreshSeconds int             `json:"appRefreshSeconds"`
+	AppRefreshHours   int             `json:"appRefreshHours,omitempty"` // Legacy setting, migrated by Load.
+	Features          [2]Feature      `json:"features"`
+	CommandHotkeys    []CommandHotkey `json:"commandHotkeys"`
 }
 
 // DefaultFeatures are the shortcuts WinBox ships with.
@@ -80,7 +111,7 @@ var DefaultFeatures = [2]Feature{{Enabled: true, Key: "Alt+Space"}, {Enabled: tr
 // Load reads preferences, falling back to the defaults for a fresh install or
 // an unreadable file.
 func Load(path string) (Preferences, error) {
-	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true, Search: DefaultSearch, AppRefreshSeconds: DefaultAppRefreshSeconds}
+	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true, Search: DefaultSearch, AppRefreshSeconds: DefaultAppRefreshSeconds, CommandHotkeys: DefaultCommandHotkeys()}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults, nil
@@ -105,6 +136,7 @@ func Load(path string) (Preferences, error) {
 	}
 	value.AppRefreshSeconds = NormalizeAppRefreshSeconds(value.AppRefreshSeconds)
 	value.AppRefreshHours = 0
+	value.CommandHotkeys = NormalizeCommandHotkeys(value.CommandHotkeys)
 	for i := range value.Features {
 		if value.Features[i].Key == "" {
 			value.Features[i].Key = defaults.Features[i].Key
