@@ -72,6 +72,8 @@ type application struct {
 	refreshCancel    context.CancelFunc
 	fileSearch       *everything.Manager
 	fileState        fileSearchState
+	trayState        trayEntryState
+	trayIcons        map[string]*ui.Bitmap
 }
 
 func main() {

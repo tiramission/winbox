@@ -700,3 +700,4 @@ func pinResetLabel(keep bool) string {
 	}
 	return "100%"
 }
+

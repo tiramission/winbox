@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- 设置新增「托盘菜单」页：读取 Windows 托盘图标注册表（HKCU\Control Panel\NotifyIconSettings），列出全部记录，无效项（程序已不存在）灰色显示，支持一键清理。
+
 ## [0.7.0] - 2026-12-02
 
 ### Added
