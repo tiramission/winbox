@@ -185,7 +185,7 @@ func (a *application) updateView(c *ui.Context) {
 		ui.Column(c).FillWidth().Grow(1).Shrink(1).MinHeight(0).Children(func() {
 			switch a.update.phase {
 			case updateChecking:
-				a.updateState(c, lucide.RefreshCw, "正在检查更新…", "当前版本 "+appVersion)
+				a.updateCheckingState(c)
 			case updateLatest:
 				a.updateState(c, lucide.Check, "已是最新版本", "当前版本 "+appVersion+checkedSuffix(a.update.checkedAt))
 			case updateFailed:
@@ -223,6 +223,17 @@ func (a *application) updateView(c *ui.Context) {
 				components.Button(c, "关闭", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
 			}
 		})
+	})
+}
+
+// updateCheckingState renders the checking phase with an indeterminate ring,
+// so the wait visibly spins instead of sitting on a static icon.
+func (a *application) updateCheckingState(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
+		components.ProgressRing(c, -1)
+		components.Text(c, "正在检查更新…").FontSize(design.FontBody).TextColor(t.Text)
+		components.Text(c, "当前版本 "+appVersion).FontSize(design.FontHint).TextColor(t.TextMuted)
 	})
 }
 
