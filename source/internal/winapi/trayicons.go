@@ -20,7 +20,8 @@ type TrayIconEntry struct {
 	// Path is the recorded ExecutablePath of the tray icon's owner.
 	Path string
 	// Promoted marks icons allowed on the taskbar instead of the overflow.
-	Promoted bool
+	Promoted      bool
+	PromotedKnown bool
 	// Exists reports whether the recorded executable is still on disk.
 	Exists bool
 }
@@ -48,8 +49,9 @@ func TrayIconEntries() ([]TrayIconEntry, error) {
 		if err == nil {
 			path, _, _ := sub.GetStringValue("ExecutablePath")
 			entry.Path = strings.TrimSpace(path)
-			promoted, _, _ := sub.GetIntegerValue("IsPromoted")
+			promoted, _, err := sub.GetIntegerValue("IsPromoted")
 			entry.Promoted = promoted == 1
+			entry.PromotedKnown = err == nil && promoted <= 1
 			sub.Close()
 		}
 		entry.Exists = entry.Path != "" && func() bool {

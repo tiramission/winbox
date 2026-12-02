@@ -295,13 +295,14 @@ func settingsRecords(c *ui.Context, category string, toolbar, rows func()) {
 	})
 }
 
-func settingsRecordRow(c *ui.Context, name, detail, status string, icon *ui.Bitmap, fallback func() *ui.SVG, statusColor ui.Color, muted bool) {
+func settingsRecordRow(c *ui.Context, name, detail, status, hint string, icon *ui.Bitmap, fallback func() *ui.SVG, statusColor ui.Color, muted bool, action func()) {
 	t := c.Theme()
 	nameColor := t.Text
 	if muted {
 		nameColor = t.TextMuted
 	}
-	ui.Row(c).FillWidth().MinWidth(0).MinHeight(54).Padding(design.SpaceS, 0).AlignItems(ui.Center).Gap(design.SpaceM).Children(func() {
+	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(54).Padding(design.SpaceS, 0).AlignItems(ui.Center).Gap(design.SpaceM)
+	row.Children(func() {
 		ui.Box(c).Size(30, 30).Shrink(0).Radius(design.RadiusControl).Background(t.Text.Alpha(0.05)).Center().Children(func() {
 			if icon != nil {
 				components.Image(c, icon).Size(20, 20)
@@ -310,16 +311,18 @@ func settingsRecordRow(c *ui.Context, name, detail, status string, icon *ui.Bitm
 			}
 		})
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			label := components.Text(c, name).FontSize(design.FontBody).TextColor(nameColor).FillWidth().SingleLine().Ellipsis("…")
-			components.Tooltip(c, label, name)
+			components.Text(c, name).FontSize(design.FontBody).TextColor(nameColor).FillWidth().SingleLine().Ellipsis("…")
 			if detail != "" {
-				line := components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).FillWidth().SingleLine().Ellipsis("…")
-				components.Tooltip(c, line, detail)
+				components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).FillWidth().SingleLine().Ellipsis("…")
 			}
 		})
 		components.Badge(c, status).AlignSelf(ui.Center).
 			Background(statusColor.Alpha(0.10)).BorderColor(statusColor.Alpha(0.25)).TextColor(statusColor)
+		if action != nil {
+			action()
+		}
 	})
+	components.Tooltip(c, row, name+"\n"+hint)
 }
 
 // settingsItem is one row: what the setting does on the left, its control on

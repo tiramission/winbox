@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -22,6 +23,7 @@ type trayEntryState struct {
 	entries  []winapi.TrayIconEntry
 	cleaning bool
 	note     string
+	query    string
 }
 
 func (a *application) trayEntries() []winapi.TrayIconEntry {
@@ -49,8 +51,8 @@ func (a *application) staleTrayCount(entries []winapi.TrayIconEntry) int {
 
 func (a *application) traySettingsGroups() []components.SettingsGroup {
 	return []components.SettingsGroup{{ID: "tray-entries", Items: []components.SettingsItem{{
-		ID: "tray-list", Title: "托盘图标记录", Description: "查看 Windows 保存的托盘图标，清理程序已不存在的记录。",
-		Keywords: []string{"托盘", "菜单", "图标", "无效", "失效", "清理", "注册表", "notifyicon"},
+		ID: "tray-list", Title: "托盘图标记录", Description: "按文件名或路径查找托盘记录，打开程序所在位置或清理无效记录。",
+		Keywords: []string{"托盘", "菜单", "图标", "路径", "所在位置", "无效", "失效", "清理", "注册表", "notifyicon"},
 		Build: func(c *ui.Context) {
 			components.Button(c, "打开", components.ButtonSecondary).Label("打开托盘菜单").OnClick(func() { a.openCategory(categoryTray) })
 		},
@@ -76,10 +78,21 @@ func (a *application) trayEntryIcon(path string) *ui.Bitmap {
 func (a *application) trayEntriesView(c *ui.Context) {
 	entries := a.trayEntries()
 	stale := a.staleTrayCount(entries)
+	query := strings.ToLower(filepath.FromSlash(strings.TrimSpace(a.trayState.query)))
+	visible := entries
+	if query != "" {
+		visible = nil
+		for _, entry := range entries {
+			if strings.Contains(strings.ToLower(filepath.FromSlash(entry.Path)), query) ||
+				strings.Contains(strings.ToLower(trayEntryName(entry)), query) {
+				visible = append(visible, entry)
+			}
+		}
+	}
 	settingsRecords(c, categoryTray, func() {
 		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceS).Children(func() {
-			summary := fmt.Sprintf("%d 条记录 · %d 条无效", len(entries), stale)
-			components.Text(c, summary).FontSize(design.FontBody).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0).Wrap()
+			components.TextBox(c, &a.trayState.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
+				Label("搜索托盘记录").Placeholder("搜索文件名或路径").Grow(1).MinWidth(0)
 			label := "清理无效记录"
 			if a.trayState.cleaning {
 				label = "正在清理…"
@@ -92,6 +105,11 @@ func (a *application) trayEntriesView(c *ui.Context) {
 				a.trayState.note = ""
 			})
 		})
+		summary := fmt.Sprintf("%d 条记录 · %d 条无效", len(entries), stale)
+		if query != "" {
+			summary = fmt.Sprintf("%d 条匹配 · 共 %s", len(visible), summary)
+		}
+		components.Text(c, summary).FontSize(design.FontHint).TextColor(c.Theme().TextMuted).Wrap()
 		if note := a.trayState.note; note != "" {
 			components.Text(c, note).FontSize(design.FontHint).TextColor(c.Theme().TextMuted).Wrap()
 		}
@@ -100,8 +118,12 @@ func (a *application) trayEntriesView(c *ui.Context) {
 			design.StateBlock(c, lucide.AppWindow, "没有托盘图标记录", "")
 			return
 		}
+		if len(visible) == 0 {
+			design.StateBlock(c, lucide.SearchX, "没有匹配的托盘记录", "试试其他文件名或路径")
+			return
+		}
 		settingsRowsCard(c).Children(func() {
-			for i, entry := range entries {
+			for i, entry := range visible {
 				if i > 0 {
 					settingsRowDivider(c)
 				}
@@ -116,11 +138,39 @@ func (a *application) trayEntryRow(c *ui.Context, entry winapi.TrayIconEntry) {
 	if detail == "" {
 		detail = "未记录程序路径"
 	}
+	status := "程序路径不可用，可清理此记录"
 	if entry.Exists {
-		settingsRecordRow(c, name, detail, "有效", a.trayEntryIcon(entry.Path), lucide.AppWindow, c.Theme().Success, false)
+		status = "程序路径可用"
+	} else if entry.Path == "" {
+		status = "缺少程序路径，可清理此记录"
+	}
+	preference := "未记录"
+	if entry.PromotedKnown {
+		preference = "收纳区"
+		if entry.Promoted {
+			preference = "任务栏通知区域"
+		}
+	}
+	hint := fmt.Sprintf("程序路径：%s\n记录状态：%s\n显示偏好：%s", detail, status, preference)
+	action := func() {
+		components.IconButton(c, lucide.FolderOpen(), "打开所在位置", components.IconButtonPlain).Shrink(0).
+			Disabled(!entry.Exists).OnClick(func() { a.openTrayEntryLocation(entry.Path) })
+	}
+	if entry.Exists {
+		settingsRecordRow(c, name, detail, "有效", hint, a.trayEntryIcon(entry.Path), lucide.AppWindow, c.Theme().Success, false, action)
 		return
 	}
-	settingsRecordRow(c, name, detail, "无效", nil, lucide.CircleSlash, c.Theme().TextMuted, true)
+	settingsRecordRow(c, name, detail, "无效", hint, nil, lucide.CircleSlash, c.Theme().TextMuted, true, action)
+}
+
+func (a *application) openTrayEntryLocation(path string) {
+	if _, err := os.Stat(path); err != nil {
+		a.toastMessage, a.toastKind = "程序路径已不可用，请刷新托盘记录", "danger"
+		return
+	}
+	if err := revealInExplorer(path); err != nil {
+		a.toastMessage, a.toastKind = "无法打开程序所在位置："+err.Error(), "danger"
+	}
 }
 
 func trayEntryName(entry winapi.TrayIconEntry) string {

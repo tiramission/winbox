@@ -141,21 +141,30 @@ func (a *application) appListView(c *ui.Context) {
 }
 
 func (a *application) appRow(c *ui.Context, app winapi.InstalledApp) {
-	scope, statusColor := "用户", c.Theme().Accent
+	scope, installScope, statusColor := "用户", "当前用户", c.Theme().Accent
 	if app.Scope == winapi.ScopeMachine {
-		scope, statusColor = "系统", c.Theme().TextMuted
+		scope, installScope, statusColor = "系统", "整台电脑", c.Theme().TextMuted
 	}
 	name := app.Name
 	if app.SystemComponent {
 		name += "（系统组件）"
 	}
 	var details []string
-	for _, value := range []string{app.Version, app.Publisher, winapi.AppSizeText(app.EstimateKB)} {
-		if value = strings.TrimSpace(value); value != "" {
+	lines := []string{"安装范围：" + installScope}
+	for _, field := range []struct{ label, value string }{
+		{"版本", app.Version},
+		{"发布者", app.Publisher},
+		{"估算大小", winapi.AppSizeText(app.EstimateKB)},
+	} {
+		if value := strings.TrimSpace(field.value); value != "" {
+			lines = append(lines, field.label+"："+value)
 			details = append(details, value)
 		}
 	}
-	settingsRecordRow(c, name, strings.Join(details, " · "), scope, a.appIcon(app), lucide.Package, statusColor, false)
+	if location := strings.TrimSpace(app.InstallLocation); location != "" {
+		lines = append(lines, "安装位置："+location)
+	}
+	settingsRecordRow(c, name, strings.Join(details, " · "), scope, strings.Join(lines, "\n"), a.appIcon(app), lucide.Package, statusColor, false, nil)
 }
 
 // appIcon returns a cached bitmap for an entry's icon reference. Relative
