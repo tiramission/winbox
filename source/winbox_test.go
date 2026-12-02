@@ -972,9 +972,10 @@ func TestFlattenAppliesAnnotations(t *testing.T) {
 }
 
 func TestFlattenMosaicAveragesBlocks(t *testing.T) {
-	pix := image.NewRGBA(image.Rect(0, 0, 40, 40))
-	for y := 0; y < 40; y++ {
-		for x := 0; x < 40; x++ {
+	bounds := image.Rect(-40, 20, 0, 60)
+	pix := image.NewRGBA(bounds)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			if x%2 == 0 {
 				pix.Set(x, y, color.RGBA{R: 255, A: 255})
 			} else {
@@ -982,16 +983,91 @@ func TestFlattenMosaicAveragesBlocks(t *testing.T) {
 			}
 		}
 	}
-	frames := []screenFrame{{index: 0, bounds: image.Rect(0, 0, 40, 40), pixels: pix}}
-	anns := []annotation{{tool: toolMosaic, width: 2, points: []image.Point{{5, 5}, {30, 5}}}}
-	flattened := flatten(image.Rect(0, 0, 40, 40), frames, anns)
-	// A mosaic block averages its red/blue stripes to an even mix.
-	mid := flattened.RGBAAt(5, 5)
-	if mid.R == 255 && mid.B == 0 {
-		t.Fatalf("the mosaic block kept a stripe pixel: %v", mid)
+	frames := []screenFrame{{bounds: bounds, pixels: pix}}
+	from, to := image.Pt(-35, 25), image.Pt(-5, 25)
+	anns := []annotation{{tool: toolMosaic, width: 2, points: []image.Point{from, to}}}
+	flattened := flatten(bounds, frames, anns)
+	s := selection{frames: frames, region: bounds}
+	preview := image.NewRGBA(flattened.Bounds())
+	mosaicStroke(preview, from, to, 2, bounds.Min, s.mosaicBlockColor)
+	want := color.RGBA{R: 127, B: 127, A: 255}
+	for _, at := range []image.Point{{5, 5}, {20, 5}} {
+		if got := flattened.RGBAAt(at.X, at.Y); got != want || preview.RGBAAt(at.X, at.Y) != want {
+			t.Fatalf("mosaic at %v: preview %v, flattened %v, want %v", at, preview.RGBAAt(at.X, at.Y), got, want)
+		}
 	}
-	if anns[0].mosaicCache == nil || len(anns[0].mosaicCache) == 0 {
-		t.Fatal("the mosaic block averages were not cached")
+	if got := s.mosaicBlockColor(image.Pt(10, 10)); got.A != 0 {
+		t.Fatalf("mosaic outside captured screens should be transparent: %v", got)
+	}
+}
+
+func TestAnnotationDraftReplacesPreviousShape(t *testing.T) {
+	s := &selection{
+		region:      image.Rect(-100, 40, 100, 240),
+		tool:        toolRect,
+		draftFlat:   image.NewRGBA(image.Rect(0, 0, 200, 200)),
+		draftPoints: []image.Point{{-80, 60}, {-80, 60}},
+	}
+	c := &capture{}
+	c.moveAnnotation(s, image.Pt(-20, 120))
+	if s.draftFlat.RGBAAt(79, 60).A == 0 {
+		t.Fatal("first rectangle was not rendered")
+	}
+	bitmap := s.draftPicture
+	c.moveAnnotation(s, image.Pt(20, 160))
+	if s.draftPicture != bitmap || s.draftFlat.RGBAAt(79, 60).A != 0 || s.draftFlat.RGBAAt(119, 60).A == 0 {
+		t.Fatal("draft retained old pixels or failed to update the same bitmap")
+	}
+	c.finishAnnotation(s)
+	if s.draftPicture != nil || len(s.annotations) != 1 {
+		t.Fatal("finishing did not replace the draft with one annotation")
+	}
+}
+
+func TestAnnotationTextEditorCommitsAndCancels(t *testing.T) {
+	if rasterizeText("WinBox 中文", 16, annotateColors[0]) == nil {
+		t.Skip("no usable system font")
+	}
+	s := &selection{tool: toolPen, region: image.Rect(0, 0, 300, 300)}
+	c := &capture{}
+	c.annotatePointer(s, image.Pt(15, 15), ui.InputEvent{Kind: ui.InputPointerDown})
+	c.pickTool(s, toolText)
+	c.annotatePointer(s, image.Pt(20, 20), ui.InputEvent{Kind: ui.InputPointerDown})
+	c.annotatePointer(s, image.Pt(21, 21), ui.InputEvent{Kind: ui.InputPointerMove})
+	c.annotatePointer(s, image.Pt(21, 21), ui.InputEvent{Kind: ui.InputPointerUp})
+	if s.text == nil || s.draftFlat != nil || len(s.draftPoints) != 0 {
+		t.Fatal("switching from an interrupted pen stroke to text left a drawing draft")
+	}
+	tt := ui.NewTester(func(ctx *ui.Context) {
+		if s.text != nil {
+			c.annotateEditorRow(ctx, s)
+		}
+	}, 436, 72)
+	tt.Frame()
+	if !tt.Focused("标注文字") {
+		t.Fatal("annotation text field did not receive focus")
+	}
+	tt.Compose("中文", 2)
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyEscape)
+	if s.text == nil || len(s.annotations) != 0 {
+		t.Fatal("Enter or Escape ended the edit while the input method was composing")
+	}
+	tt.Compose("", 0)
+	tt.Type("WinBox 中文长文字标注")
+	if s.text.preview == nil {
+		t.Fatal("typing did not update the preview")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if s.text != nil || len(s.annotations) != 1 || s.annotations[0].flat.Bounds().Dx() < 80 {
+		t.Fatal("Enter did not commit the full text")
+	}
+	c.annotatePointer(s, image.Pt(10, 10), ui.InputEvent{Kind: ui.InputPointerDown})
+	tt.Frame()
+	tt.Type("取消")
+	tt.Key(0, ui.KeyEscape)
+	if s.text != nil || len(s.annotations) != 1 {
+		t.Fatal("Escape did not discard the second text draft")
 	}
 }
 

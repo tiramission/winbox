@@ -181,9 +181,6 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 		toRect := func(g image.Rectangle) ui.Rect {
 			return ui.Rect{X: r.X + float32(g.Min.X-f.bounds.Min.X)*dx, Y: r.Y + float32(g.Min.Y-f.bounds.Min.Y)*dy, W: float32(g.Dx()) * dx, H: float32(g.Dy()) * dy}
 		}
-		toPoint := func(g image.Point) ui.Point {
-			return ui.Point{X: r.X + float32(g.X-f.bounds.Min.X)*dx, Y: r.Y + float32(g.Y-f.bounds.Min.Y)*dy}
-		}
 		p.Image(f.picture, r, ui.FillBox)
 		cropped := s.region.Intersect(f.bounds)
 		shade := ui.Color{A: 135}
@@ -213,32 +210,21 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 		if !cropped.Empty() && (len(s.annotations) > 0 || s.draftFlat != nil || s.text != nil) {
 			regionOnFrame := toRect(s.region.Intersect(f.bounds))
 			p.Clip(regionOnFrame, 0, func() {
-				sample := func(block image.Point) color.RGBA {
-					local := image.Rect(block.X-f.bounds.Min.X, block.Y-f.bounds.Min.Y, block.X-f.bounds.Min.X+mosaicBlock, block.Y-f.bounds.Min.Y+mosaicBlock)
-					return averageColor(f.pixels, local)
-				}
 				for i := range s.annotations {
 					a := &s.annotations[i]
-					a.artwork(sample)
+					a.artwork(s.mosaicBlockColor)
 					if a.picture == nil && a.flat != nil {
 						a.picture = ui.NewBitmap(a.flat)
 					}
 					if a.picture != nil {
-						at := toPoint(a.flatOrigin)
-						p.Image(a.picture, ui.Rect{X: at.X, Y: at.Y, W: float32(a.flat.Rect.Dx()), H: float32(a.flat.Rect.Dy())}, ui.FillBox)
+						p.Image(a.picture, toRect(a.flat.Bounds().Add(a.flatOrigin)), ui.FillBox)
 					}
 				}
-				if s.draftFlat != nil {
-					if s.draftPicture == nil {
-						s.draftPicture = ui.NewBitmap(s.draftFlat)
-					}
-					at := toPoint(s.region.Min)
-					p.Image(s.draftPicture, ui.Rect{X: at.X, Y: at.Y, W: float32(s.draftFlat.Rect.Dx()), H: float32(s.draftFlat.Rect.Dy())}, ui.FillBox)
+				if s.draftPicture != nil {
+					p.Image(s.draftPicture, toRect(s.region), ui.FillBox)
 				}
-				if s.text != nil {
-					if draft := rasterizeText(s.text.value+"|", annotateStrokes[s.stroke].fontSize, annotateColors[s.color]); draft != nil {
-						p.Image(ui.NewBitmap(draft), ui.Rect{X: toPoint(s.text.at).X, Y: toPoint(s.text.at).Y, W: float32(draft.Rect.Dx()), H: float32(draft.Rect.Dy())}, ui.FillBox)
-					}
+				if editor := s.text; editor != nil && editor.preview != nil {
+					p.Image(editor.preview, toRect(editor.previewBounds.Add(editor.at)), ui.FillBox)
 				}
 			})
 		}
@@ -337,7 +323,7 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			if s.tool != toolNone {
 				// An annotation tool owns the pointer; selection gestures wait
 				// until it is switched off.
-				return c.annotatePointer(s, f, ev)
+				return c.annotatePointer(s, winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y), ev)
 			}
 			// Once the action bar owns keyboard input, the full-screen selector
 			// must receive pointer events without becoming the active window.
@@ -564,41 +550,43 @@ func (c *capture) showActions(s *selection, at image.Point) {
 	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: toolbarWidth, Height: 68, MinWidth: toolbarWidth, MinHeight: 68, MaxWidth: toolbarWidth, MaxHeight: 140, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: ui.View(func(ctx *ui.Context) {
 		theme.Apply(ctx)
 		ctx.Root().Background(ui.Transparent)
-		ctx.OnShortcut(0, ui.KeyEscape, func() { c.escapeCapture(s) })
 		ctx.OnShortcut(ui.Ctrl, ui.KeyC, func() { c.copy(s) })
 		ctx.OnShortcut(0, ui.KeyF2, func() { c.pin(s) })
-		for _, step := range []struct {
-			key    ui.Key
-			dx, dy int
-		}{{ui.KeyLeft, -1, 0}, {ui.KeyRight, 1, 0}, {ui.KeyUp, 0, -1}, {ui.KeyDown, 0, 1}} {
-			ctx.OnShortcut(0, step.key, func() { c.nudge(s, step.dx, step.dy, false) })
-			ctx.OnShortcut(ui.Shift, step.key, func() { c.nudge(s, step.dx, step.dy, true) })
-		}
-		for _, mapping := range []struct {
-			key  ui.Key
-			tool annotateTool
-		}{{ui.KeyR, toolRect}, {ui.KeyE, toolEllipse}, {ui.KeyA, toolArrow}, {ui.KeyP, toolPen}, {ui.KeyT, toolText}, {ui.KeyM, toolMosaic}} {
-			tool := mapping.tool
-			ctx.OnShortcut(0, mapping.key, func() { c.pickTool(s, tool) })
-		}
-		ctx.OnShortcut(0, ui.KeyTab, func() { c.cycleColor(s) })
-		for _, stroke := range []struct {
-			key   ui.Key
-			index int
-		}{{ui.Key1, 0}, {ui.Key2, 1}, {ui.Key3, 2}} {
-			index := stroke.index
-			ctx.OnShortcut(0, stroke.key, func() { c.pickStroke(s, index) })
-		}
-		ctx.OnShortcut(ui.Ctrl, ui.KeyZ, func() { c.undoAnnotation(s) })
-		ctx.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyZ, func() { c.redoAnnotation(s) })
-		ctx.OnShortcut(0, ui.KeyF, func() { c.captureMonitor(s) })
-		ctx.OnShortcut(0, ui.KeyD, func() { c.startDelay(s, 3) })
-		for _, adjust := range []struct {
-			key    ui.Key
-			second int
-		}{{ui.Key1, 1}, {ui.Key3, 3}, {ui.Key5, 5}} {
-			second := adjust.second
-			ctx.OnShortcut(ui.Shift, adjust.key, func() { c.startDelay(s, second) })
+		if s.text == nil {
+			ctx.OnShortcut(0, ui.KeyEscape, func() { c.escapeCapture(s) })
+			for _, step := range []struct {
+				key    ui.Key
+				dx, dy int
+			}{{ui.KeyLeft, -1, 0}, {ui.KeyRight, 1, 0}, {ui.KeyUp, 0, -1}, {ui.KeyDown, 0, 1}} {
+				ctx.OnShortcut(0, step.key, func() { c.nudge(s, step.dx, step.dy, false) })
+				ctx.OnShortcut(ui.Shift, step.key, func() { c.nudge(s, step.dx, step.dy, true) })
+			}
+			for _, mapping := range []struct {
+				key  ui.Key
+				tool annotateTool
+			}{{ui.KeyR, toolRect}, {ui.KeyE, toolEllipse}, {ui.KeyA, toolArrow}, {ui.KeyP, toolPen}, {ui.KeyT, toolText}, {ui.KeyM, toolMosaic}} {
+				tool := mapping.tool
+				ctx.OnShortcut(0, mapping.key, func() { c.pickTool(s, tool) })
+			}
+			ctx.OnShortcut(0, ui.KeyTab, func() { c.cycleColor(s) })
+			for _, stroke := range []struct {
+				key   ui.Key
+				index int
+			}{{ui.Key1, 0}, {ui.Key2, 1}, {ui.Key3, 2}} {
+				index := stroke.index
+				ctx.OnShortcut(0, stroke.key, func() { c.pickStroke(s, index) })
+			}
+			ctx.OnShortcut(ui.Ctrl, ui.KeyZ, func() { c.undoAnnotation(s) })
+			ctx.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyZ, func() { c.redoAnnotation(s) })
+			ctx.OnShortcut(0, ui.KeyF, func() { c.captureMonitor(s) })
+			ctx.OnShortcut(0, ui.KeyD, func() { c.startDelay(s, 3) })
+			for _, adjust := range []struct {
+				key    ui.Key
+				second int
+			}{{ui.Key1, 1}, {ui.Key3, 3}, {ui.Key5, 5}} {
+				second := adjust.second
+				ctx.OnShortcut(ui.Shift, adjust.key, func() { c.startDelay(s, second) })
+			}
 		}
 		t := ctx.Theme()
 		extra := ""
@@ -1048,18 +1036,16 @@ func (c *capture) annotateEditorRow(ctx *ui.Context, s *selection) {
 	t := ctx.Theme()
 	editor := s.text
 	ui.Row(ctx).FillWidth().Gap(3).AlignItems(ui.Center).Children(func() {
-		box := components.TextBox(ctx, &editor.value, components.TextBoxOptions{}).Label("标注文字").Placeholder("输入标注文字，Enter 确认").FillWidth()
+		ctx.Key("annotation-text")
+		box := components.TextBox(ctx, &editor.value, components.TextBoxOptions{}).Label("标注文字").Placeholder("输入标注文字，Enter 确认").FillWidth().AutoFocus()
+		box.OnChange(func() { c.updateTextPreview(s) })
 		box.OnSubmit(func() { c.commitText(s) })
+		if !box.Composing() {
+			ctx.OnShortcut(0, ui.KeyEscape, func() { c.finishTextEdit(s) })
+		}
 		components.IconButton(ctx, lucide.Check(), "确认文字", components.IconButtonCompact).OnClick(func() { c.commitText(s) })
 		ui.Box(ctx).Width(1).Height(16).Shrink(0).Background(t.Border)
-		components.IconButton(ctx, lucide.X(), "取消文字 (Esc)", components.IconButtonCompact).OnClick(func() {
-			s.text = nil
-			if s.toolbar != nil {
-				s.toolbar.Invalidate()
-				s.toolbar.SetSize(toolbarSize(s).X, toolbarSize(s).Y)
-				c.positionToolbar(s)
-			}
-		})
+		components.IconButton(ctx, lucide.X(), "取消文字 (Esc)", components.IconButtonCompact).OnClick(func() { c.finishTextEdit(s) })
 	})
 }
 
@@ -1094,8 +1080,7 @@ func annotateSeparator(ctx *ui.Context) {
 
 // annotatePointer handles the pointer while an annotation tool is active; the
 // selection move/resize gestures are suspended for the time being.
-func (c *capture) annotatePointer(s *selection, f *screenFrame, ev ui.InputEvent) bool {
-	pointer := winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y)
+func (c *capture) annotatePointer(s *selection, pointer image.Point, ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button != 0 {
@@ -1103,15 +1088,17 @@ func (c *capture) annotatePointer(s *selection, f *screenFrame, ev ui.InputEvent
 		}
 		if s.text != nil {
 			c.commitText(s)
-			c.invalidateCapture(s)
-			if s.toolbar != nil {
-				s.toolbar.Invalidate()
-			}
 			return true
 		}
 		if !pointer.In(s.region) {
 			s.tool = toolNone
 			c.invalidateCapture(s)
+			return true
+		}
+		if s.tool == toolText {
+			s.text = &textEdit{at: pointer}
+			c.updateTextPreview(s)
+			c.refreshTextEditor(s)
 			return true
 		}
 		// The draft draws into a region-sized buffer: pen and mosaic append
@@ -1121,94 +1108,100 @@ func (c *capture) annotatePointer(s *selection, f *screenFrame, ev ui.InputEvent
 		switch s.tool {
 		case toolPen, toolMosaic:
 			s.draftPoints = []image.Point{pointer}
-		case toolText:
-			s.text = &textEdit{at: pointer, value: ""}
-			if s.toolbar != nil {
-				s.toolbar.SetSize(toolbarSize(s).X, toolbarSize(s).Y)
-				c.positionToolbar(s)
-				s.toolbar.Invalidate()
-			}
 		default:
 			s.draftPoints = []image.Point{pointer, pointer}
 		}
 		c.invalidateCapture(s)
 		return true
 	case ui.InputPointerMove:
-		if s.draftFlat == nil || len(s.draftPoints) == 0 {
-			return true
-		}
-		last := s.draftPoints[len(s.draftPoints)-1]
-		col := annotateColors[s.color]
-		width := annotateStrokes[s.stroke].width
-		switch s.tool {
-		case toolPen, toolMosaic:
-			if last == pointer {
-				return true
-			}
-			s.draftPoints = append(s.draftPoints, pointer)
-			if s.tool == toolPen {
-				thickLine(s.draftFlat, last.Sub(s.region.Min), pointer.Sub(s.region.Min), float64(width)/2, col)
-			} else {
-				c.mosaicStroke(s.draftFlat, last, pointer, width, s.region)
-			}
-		default:
-			s.draftPoints[1] = pointer
-			fillRectPixels(s.draftFlat, s.draftFlat.Rect, color.RGBA{})
-			switch s.tool {
-			case toolRect:
-				r := image.Rectangle{Min: s.draftPoints[0].Sub(s.region.Min), Max: s.draftPoints[1].Sub(s.region.Min)}
-				normalizeRect(&r)
-				w := int(width)
-				fillRectPixels(s.draftFlat, image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+w), col)
-				fillRectPixels(s.draftFlat, image.Rect(r.Min.X, r.Max.Y-w, r.Max.X, r.Max.Y), col)
-				fillRectPixels(s.draftFlat, image.Rect(r.Min.X, r.Min.Y+w, r.Min.X+w, r.Max.Y-w), col)
-				fillRectPixels(s.draftFlat, image.Rect(r.Max.X-w, r.Min.Y+w, r.Max.X, r.Max.Y-w), col)
-			case toolEllipse:
-				drawEllipseOutline(s.draftFlat, s.draftPoints[0].Sub(s.region.Min), s.draftPoints[1].Sub(s.region.Min), width, col)
-			case toolArrow:
-				drawArrow(s.draftFlat, s.draftPoints[0].Sub(s.region.Min), s.draftPoints[1].Sub(s.region.Min), width, col)
-			}
-		}
-		s.draftPicture = ui.NewBitmap(s.draftFlat)
-		c.invalidateCapture(s)
-		return true
-	case ui.InputPointerUp:
 		if s.draftFlat == nil {
 			return true
 		}
-		points := s.draftPoints
-		tool := s.tool
-		s.draftFlat, s.draftPicture, s.draftPoints = nil, nil, nil
-		switch tool {
-		case toolRect, toolEllipse:
-			r := image.Rectangle{Min: points[0], Max: points[1]}
-			normalizeRect(&r)
-			if r.Dx() < 3 || r.Dy() < 3 {
-				return true
-			}
-			points = []image.Point{r.Min, r.Max}
-		case toolArrow:
-			if math.Hypot(float64(points[1].X-points[0].X), float64(points[1].Y-points[0].Y)) < 8 {
-				return true
-			}
-		case toolPen, toolMosaic:
-			if len(points) < 2 {
-				return true
-			}
+		c.moveAnnotation(s, pointer)
+		c.invalidateSelection(s)
+		return true
+	case ui.InputPointerUp:
+		if ev.Button != 0 || s.draftFlat == nil {
+			return true
 		}
-		s.annotations = append(s.annotations, annotation{
-			tool: tool, color: annotateColors[s.color], width: annotateStrokes[s.stroke].width, points: points,
-		})
-		s.redo = nil
-		c.invalidateCapture(s)
-		if s.toolbar != nil {
-			s.toolbar.Invalidate()
-		}
+		c.moveAnnotation(s, pointer)
+		c.finishAnnotation(s)
 		return true
 	case ui.InputScroll:
 		return true
 	default:
 		return false
+	}
+}
+
+func (c *capture) moveAnnotation(s *selection, pointer image.Point) {
+	last := s.draftPoints[len(s.draftPoints)-1]
+	if last == pointer {
+		return
+	}
+	col := annotateColors[s.color]
+	width := annotateStrokes[s.stroke].width
+	switch s.tool {
+	case toolPen, toolMosaic:
+		s.draftPoints = append(s.draftPoints, pointer)
+		if s.tool == toolPen {
+			thickLine(s.draftFlat, last.Sub(s.region.Min), pointer.Sub(s.region.Min), float64(width)/2, col)
+		} else {
+			mosaicStroke(s.draftFlat, last, pointer, width, s.region.Min, s.mosaicBlockColor)
+		}
+	default:
+		s.draftPoints[1] = pointer
+		clear(s.draftFlat.Pix)
+		switch s.tool {
+		case toolRect:
+			r := image.Rectangle{Min: s.draftPoints[0].Sub(s.region.Min), Max: s.draftPoints[1].Sub(s.region.Min)}
+			normalizeRect(&r)
+			w := int(width)
+			fillRectPixels(s.draftFlat, image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+w), col)
+			fillRectPixels(s.draftFlat, image.Rect(r.Min.X, r.Max.Y-w, r.Max.X, r.Max.Y), col)
+			fillRectPixels(s.draftFlat, image.Rect(r.Min.X, r.Min.Y+w, r.Min.X+w, r.Max.Y-w), col)
+			fillRectPixels(s.draftFlat, image.Rect(r.Max.X-w, r.Min.Y+w, r.Max.X, r.Max.Y-w), col)
+		case toolEllipse:
+			drawEllipseOutline(s.draftFlat, s.draftPoints[0].Sub(s.region.Min), s.draftPoints[1].Sub(s.region.Min), width, col)
+		case toolArrow:
+			drawArrow(s.draftFlat, s.draftPoints[0].Sub(s.region.Min), s.draftPoints[1].Sub(s.region.Min), width, col)
+		}
+	}
+	if s.draftPicture == nil {
+		s.draftPicture = ui.NewBitmap(s.draftFlat)
+	} else {
+		s.draftPicture.Update(s.draftFlat)
+	}
+}
+
+func (c *capture) finishAnnotation(s *selection) {
+	points := s.draftPoints
+	tool := s.tool
+	s.draftFlat, s.draftPicture, s.draftPoints = nil, nil, nil
+	defer c.invalidateSelection(s)
+	switch tool {
+	case toolRect, toolEllipse:
+		r := image.Rectangle{Min: points[0], Max: points[1]}
+		normalizeRect(&r)
+		if r.Dx() < 3 || r.Dy() < 3 {
+			return
+		}
+		points = []image.Point{r.Min, r.Max}
+	case toolArrow:
+		if math.Hypot(float64(points[1].X-points[0].X), float64(points[1].Y-points[0].Y)) < 8 {
+			return
+		}
+	case toolPen, toolMosaic:
+		if len(points) < 2 {
+			return
+		}
+	}
+	s.annotations = append(s.annotations, annotation{
+		tool: tool, color: annotateColors[s.color], width: annotateStrokes[s.stroke].width, points: points,
+	})
+	s.redo = nil
+	if s.toolbar != nil {
+		s.toolbar.Invalidate()
 	}
 }
 
@@ -1299,21 +1292,40 @@ func (c *capture) commitText(s *selection) {
 		return
 	}
 	value := strings.TrimRight(s.text.value, " ")
-	if value != "" {
-		size := annotateStrokes[s.stroke].fontSize
+	if pixels := rasterizeText(value, annotateStrokes[s.stroke].fontSize, annotateColors[s.color]); pixels != nil {
 		s.annotations = append(s.annotations, annotation{
-			tool:   toolText,
-			color:  annotateColors[s.color],
-			width:  float32(annotateStrokes[s.stroke].width),
-			points: []image.Point{s.text.at},
-			text:   value,
-			bitmap: rasterizeText(value, size, annotateColors[s.color]),
+			flat:       pixels,
+			flatOrigin: s.text.at,
 		})
 		s.redo = nil
 	}
+	c.finishTextEdit(s)
+}
+
+func (c *capture) updateTextPreview(s *selection) {
+	editor := s.text
+	if editor == nil {
+		return
+	}
+	if pixels := rasterizeText(editor.value+"|", annotateStrokes[s.stroke].fontSize, annotateColors[s.color]); pixels != nil {
+		editor.previewBounds = pixels.Bounds()
+		if editor.preview == nil {
+			editor.preview = ui.NewBitmap(pixels)
+		} else {
+			editor.preview.Update(pixels)
+		}
+	}
+	c.invalidateSelection(s)
+}
+
+func (c *capture) finishTextEdit(s *selection) {
 	s.text = nil
+	c.invalidateSelection(s)
+	c.refreshTextEditor(s)
+}
+
+func (c *capture) refreshTextEditor(s *selection) {
 	if s.toolbar != nil {
-		s.toolbar.SetSize(toolbarSize(s).X, toolbarSize(s).Y)
 		c.positionToolbar(s)
 		s.toolbar.Invalidate()
 	}
@@ -1332,14 +1344,14 @@ const toolbarWidth = 436
 // pickTool selects or toggles an annotation tool and clears any draft.
 func (c *capture) pickTool(s *selection, tool annotateTool) {
 	if s.text != nil {
-		s.text = nil
+		c.finishTextEdit(s)
 	}
 	if s.tool == tool {
 		s.tool = toolNone
 	} else {
 		s.tool = tool
-		s.draftFlat = nil
 	}
+	s.draftFlat, s.draftPicture, s.draftPoints = nil, nil, nil
 	c.invalidateCapture(s)
 	if s.toolbar != nil {
 		s.toolbar.Invalidate()
@@ -1399,10 +1411,10 @@ func (c *capture) escapeCapture(s *selection) {
 		s.delay = nil
 		c.invalidateCapture(s)
 	case s.text != nil:
-		s.text = nil
-		c.invalidateCapture(s)
+		c.finishTextEdit(s)
+		return
 	case s.draftFlat != nil:
-		s.draftFlat = nil
+		s.draftFlat, s.draftPicture, s.draftPoints = nil, nil, nil
 		s.tool = toolNone
 		c.invalidateCapture(s)
 	case s.tool != toolNone:
@@ -1418,14 +1430,15 @@ func (c *capture) escapeCapture(s *selection) {
 
 // mosaicStroke paints one mosaic segment into the draft buffer, averaging the
 // blocks it touches over every screen frame the selection spans.
-func (c *capture) mosaicStroke(dst *image.RGBA, from, to image.Point, width float32, region image.Rectangle) {
+func mosaicStroke(dst *image.RGBA, from, to image.Point, width float32, origin image.Point, sample func(image.Point) color.RGBA) {
 	radius := mosaicBrush(width)
 	length := math.Hypot(float64(to.X-from.X), float64(to.Y-from.Y))
 	steps := int(length/2) + 1
 	for i := 0; i <= steps; i++ {
 		t := float64(i) / float64(steps)
 		pt := image.Pt(int(float64(from.X)+(float64(to.X-from.X))*t), int(float64(from.Y)+(float64(to.Y-from.Y))*t))
-		bx, by := pt.X/mosaicBlock, pt.Y/mosaicBlock
+		bx := (pt.X - (pt.X%mosaicBlock+mosaicBlock)%mosaicBlock) / mosaicBlock
+		by := (pt.Y - (pt.Y%mosaicBlock+mosaicBlock)%mosaicBlock) / mosaicBlock
 		r := int(math.Ceil(radius / mosaicBlock))
 		for dy := -r; dy <= r; dy++ {
 			for dx := -r; dx <= r; dx++ {
@@ -1434,8 +1447,10 @@ func (c *capture) mosaicStroke(dst *image.RGBA, from, to image.Point, width floa
 				if math.Hypot(float64(centre.X-pt.X), float64(centre.Y-pt.Y)) > radius {
 					continue
 				}
-				at := image.Rect(key.X-region.Min.X, key.Y-region.Min.Y, key.X-region.Min.X+mosaicBlock, key.Y-region.Min.Y+mosaicBlock)
-				fillRectPixels(dst, at, c.mosaicBlockColor(key, region))
+				at := image.Rectangle{Min: key, Max: key.Add(image.Pt(mosaicBlock, mosaicBlock))}.Sub(origin)
+				if at.Overlaps(dst.Bounds()) {
+					fillRectPixels(dst, at, sample(key))
+				}
 			}
 		}
 	}
@@ -1443,11 +1458,7 @@ func (c *capture) mosaicStroke(dst *image.RGBA, from, to image.Point, width floa
 
 // mosaicBlockColor answers (and remembers) the averaged color of one mosaic
 // block for the current selection, sampled from every frame the block spans.
-func (c *capture) mosaicBlockColor(key image.Point, region image.Rectangle) color.RGBA {
-	s := c.active
-	if s == nil {
-		return color.RGBA{}
-	}
+func (s *selection) mosaicBlockColor(key image.Point) color.RGBA {
 	if s.mosaicColors == nil {
 		s.mosaicColors = map[image.Point]color.RGBA{}
 	}
@@ -1461,9 +1472,8 @@ func (c *capture) mosaicBlockColor(key image.Point, region image.Rectangle) colo
 		if part.Empty() {
 			continue
 		}
-		local := part.Sub(f.bounds.Min)
-		for y := local.Min.Y; y < local.Max.Y; y++ {
-			for x := local.Min.X; x < local.Max.X; x++ {
+		for y := part.Min.Y; y < part.Max.Y; y++ {
+			for x := part.Min.X; x < part.Max.X; x++ {
 				i := f.pixels.PixOffset(x, y)
 				sr += uint64(f.pixels.Pix[i])
 				sg += uint64(f.pixels.Pix[i+1])
@@ -1471,7 +1481,10 @@ func (c *capture) mosaicBlockColor(key image.Point, region image.Rectangle) colo
 				sa += uint64(f.pixels.Pix[i+3])
 			}
 		}
-		n += uint64(max(1, part.Dx()*part.Dy()))
+		n += uint64(part.Dx() * part.Dy())
+	}
+	if n == 0 {
+		return color.RGBA{}
 	}
 	col := color.RGBA{R: byte(sr / n), G: byte(sg / n), B: byte(sb / n), A: byte(sa / n)}
 	s.mosaicColors[key] = col
