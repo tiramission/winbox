@@ -74,6 +74,8 @@ type application struct {
 	fileState        fileSearchState
 	trayState        trayEntryState
 	trayIcons        map[string]*ui.Bitmap
+	appListState     appListState
+	appIcons         map[string]*ui.Bitmap
 }
 
 func main() {

@@ -23,6 +23,7 @@ const (
 	categoryCapture  = "capture"
 	categoryHotkeys  = "hotkeys"
 	categoryTray     = "tray"
+	categoryApps     = "apps"
 	categoryAbout    = "about"
 )
 
@@ -713,6 +714,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 		}},
 		{ID: categoryFiles, Title: "文件搜索", Icon: lucide.FileSearch(), Groups: a.fileSettingsGroups(c)},
 		{ID: categoryTray, Title: "托盘菜单", Icon: lucide.LayoutGrid(), Groups: a.traySettingsGroups(c)},
+		{ID: categoryApps, Title: "应用列表", Icon: lucide.Package(), Groups: a.appListSettingsGroups(c)},
 		{ID: categoryCapture, Title: "截图贴图", Icon: lucide.Crop(), Groups: []components.SettingsGroup{
 			{ID: "capture", Title: "", Items: []components.SettingsItem{
 				{ID: "enabled", Title: "启用", Description: "按快捷键框选屏幕，复制或贴到窗口上方", Keywords: []string{"启用", "开关"},
