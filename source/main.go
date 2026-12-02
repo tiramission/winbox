@@ -227,7 +227,7 @@ func (a *application) start() error {
 			{ID: "pins-show", Label: "显示全部", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.showPins() }},
 			{ID: "pins-close", Label: "关闭全部", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.closePins() }},
 		}},
-		{ID: "about", Label: "关于 WinBox", Click: func(*mygo.MenuItem, *mygo.Window) {
+		{ID: "about", Label: "关于", Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.openCategory(categoryAbout)
 			a.showSettings()
 		}},
