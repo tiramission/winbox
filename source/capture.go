@@ -587,7 +587,8 @@ func (c *capture) adjustSelection(s *selection, f *screenFrame, ev ui.InputEvent
 		}
 		s.editHandle, s.editStart, s.editOrigin = handle, point, s.region
 		s.dragging, s.adjusting = true, true
-		s.toolbar.Hide()
+		// The action bar stays visible while the selection moves or resizes;
+		// hiding it made annotation feel like the bar had vanished.
 		return true
 	case ui.InputPointerMove:
 		if s.dragging {
@@ -718,7 +719,7 @@ func (c *capture) showActions(s *selection, at image.Point) {
 							c.annotateEditorRow(ctx, s)
 							return
 						}
-						ui.Row(ctx).FillWidth().Center().Gap(3).Children(func() {
+						ui.Row(ctx).FillWidth().Center().Gap(2).Children(func() {
 							annotateButton(ctx, lucide.Undo2(), "撤销标注 (Ctrl+Z)", false, func() { c.undoAnnotation(s) })
 							annotateButton(ctx, lucide.Redo2(), "重做标注 (Ctrl+Shift+Z)", false, func() { c.redoAnnotation(s) })
 							annotateSeparator(ctx)
@@ -731,20 +732,19 @@ func (c *capture) showActions(s *selection, at image.Point) {
 							}
 							annotateSeparator(ctx)
 							col := annotateColors[s.color]
-							swatches := ui.Box(ctx).Size(26, 26).Radius(4).Center().Background(ui.Color{R: col.R, G: col.G, B: col.B, A: col.A}).Label("标注颜色 (Tab)：当前" + annotateColorNames[s.color])
+							swatches := ui.Box(ctx).Size(24, 24).Radius(4).Center().Background(ui.Color{R: col.R, G: col.G, B: col.B, A: col.A}).Label("标注颜色 (Tab)：当前" + annotateColorNames[s.color])
 							if swatches.Clicked() {
 								c.cycleColor(s)
 							}
 							strokeLabel := []string{"细", "中", "粗"}[s.stroke]
-							strokes := ui.Box(ctx).Size(26, 26).Radius(4).Center().Background(t.Text.Alpha(0.08)).Label("标注粗细 (1/2/3)：当前" + strokeLabel)
+							strokes := ui.Box(ctx).Size(24, 24).Radius(4).Center().Background(t.Text.Alpha(0.08)).Label("标注粗细 (1/2/3)：当前" + strokeLabel)
 							strokes.Children(func() {
 								components.Text(ctx, strokeLabel).FontSize(design.FontHint).TextColor(t.Text)
 							})
 							if strokes.Clicked() {
 								c.pickStroke(s, (s.stroke+1)%len(annotateStrokes))
 							}
-						})
-						ui.Row(ctx).FillWidth().Center().Gap(3).Children(func() {
+							annotateSeparator(ctx)
 							annotateButton(ctx, lucide.Copy(), "复制截图 (Ctrl+C)", false, func() { c.copy(s) })
 							annotateButton(ctx, lucide.Pin(), "贴图 (F2)", false, func() { c.pin(s) })
 							annotateButton(ctx, lucide.Maximize(), "全屏截图 (F)", false, func() { c.captureMonitor(s) })
@@ -843,7 +843,7 @@ func (c *capture) positionToolbarAt(s *selection, at image.Point) {
 func toolbarSize(s *selection) image.Point {
 	switch {
 	case s.text != nil, s.delay != nil, s.problem != "":
-		return image.Pt(toolbarWidth, 102)
+		return image.Pt(toolbarWidth, 72)
 	}
 	return image.Pt(toolbarWidth, 68)
 }
@@ -1276,9 +1276,11 @@ func (c *capture) annotatePointer(s *selection, f *screenFrame, ev ui.InputEvent
 	}
 }
 
-// invalidateCapture redraws every selection overlay.
+// invalidateCapture redraws every selection overlay and keeps the action bar
+// above them, so it can never slip behind the full-screen shade mid-session.
 func (c *capture) invalidateCapture(s *selection) {
 	c.invalidateSelection(s)
+	c.raiseSelection(s)
 }
 
 func (c *capture) captureMonitor(s *selection) {

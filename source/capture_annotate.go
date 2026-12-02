@@ -418,7 +418,7 @@ func flatten(region image.Rectangle, frames []screenFrame, annotations []annotat
 // --- capture state machine ----------------------------------------------------
 
 // toolbarWidth is the fixed width of the two-row action bar.
-const toolbarWidth = 320
+const toolbarWidth = 436
 
 // pickTool selects or toggles an annotation tool and clears any draft.
 func (c *capture) pickTool(s *selection, tool annotateTool) {
