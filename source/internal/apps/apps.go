@@ -25,12 +25,16 @@ const (
 	KindUWP               = "uwp"
 	KindFile              = "file"
 	KindFolder            = "folder"
+	// KindAction is a launcher row that runs a WinBox command instead of
+	// opening a path.
+	KindAction            = "action"
 	KindTraditional       = KindApp
 	KindPackaged          = KindUWP
 	SourceStartMenu       = "start_menu"
 	SourceAppsFolder      = "apps_folder"
 	SourceDirect          = "direct"
 	SourceEverything      = "everything"
+	SourceCommand         = "command"
 	startAppsCacheVersion = 3
 )
 

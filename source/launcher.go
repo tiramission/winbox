@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,7 +74,25 @@ type launcher struct {
 	fileTimer                 *time.Timer
 	fileSearchDown            bool
 	submitMods                ui.Modifiers
+	// commandRunning is whether the file search instance answers, as shown by
+	// the launcher's start/stop row; commandBusy covers a download, start or
+	// stop that is still in progress.
+	commandRunning  bool
+	commandChecked  time.Time
+	commandBusy     bool
+	commandNote     string
+	commandPhase    commandPhase
 }
+
+// commandPhase marks the transition the action row is going through, so the row
+// can name the step instead of showing the state it started from.
+type commandPhase int
+
+const (
+	commandIdle commandPhase = iota
+	commandStarting
+	commandStopping
+)
 
 // refresh rebuilds the index for the current search sources. A newer request
 // supersedes a running one, so a settings change cannot be overwritten by the
@@ -223,6 +243,7 @@ func (l *launcher) toggle() {
 	}
 	l.query, l.lastQuery, l.problem = "", "", ""
 	l.files, l.fileQuery, l.fileSearchDown = nil, "", false
+	l.commandChecked = time.Time{}
 	l.filter()
 	l.focus = true
 	l.fit()
@@ -233,32 +254,6 @@ func (l *launcher) toggle() {
 	if !l.loading {
 		l.refresh(false)
 	}
-	l.checkFileSearch()
-}
-
-// checkFileSearch asks whether the file search instance answers, so the footer
-// can say it is not running before the first query. The check is a single ES
-// call and never starts or elevates Everything.
-func (l *launcher) checkFileSearch() {
-	if l.fileSearch == nil || !l.preferences.Everything.Enabled {
-		l.fileSearchDown = false
-		return
-	}
-	if !l.fileSearch.Ready() {
-		l.fileSearchDown = true
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_, err := l.fileSearch.Version(ctx)
-		mygo.RunOnMain(func() {
-			l.fileSearchDown = err != nil
-			if l.window != nil {
-				l.window.Invalidate()
-			}
-		})
-	}()
 }
 
 func (l *launcher) place() {
@@ -359,6 +354,12 @@ func (l *launcher) applyFilter() {
 		if direct, ok := directTarget(l.query); ok && (direct.Kind != kindURL || options.URL) && (direct.Kind != kindPath || options.Path) {
 			results = append([]target{direct}, results...)
 		}
+		if command, ok := l.everythingCommand(); ok {
+			results = append([]target{command}, results...)
+		}
+		if command, ok := l.winboxCommand(); ok {
+			results = append([]target{command}, results...)
+		}
 	}
 	if len(results) > options.Limit {
 		results = results[:options.Limit]
@@ -375,6 +376,7 @@ func (l *launcher) applyFilter() {
 // supersedes the timer and any query already running, so results for a stale
 // query never appear.
 func (l *launcher) scheduleFiles() {
+	l.refreshCommandState()
 	if l.fileTimer != nil {
 		l.fileTimer.Stop()
 		l.fileTimer = nil
@@ -386,9 +388,9 @@ func (l *launcher) scheduleFiles() {
 		return
 	}
 	if !l.fileSearch.Ready() {
-		// Installed files are missing: there is nothing to ask. A previous
-		// "not running" note stays until a query answers again.
-		l.files, l.fileQuery, l.fileSearchDown = nil, "", true
+		// Installed files are missing: there is nothing to ask. The footer note
+		// is only for a query that actually failed, so it stays off here.
+		l.files, l.fileQuery, l.fileSearchDown = nil, "", false
 		return
 	}
 	if query == "" {
@@ -445,6 +447,277 @@ func fileTarget(path string, dir bool) target {
 	return target{Name: filepath.Base(path), Path: path, Kind: kind, Source: sourceEverything, DetailPath: path, Icon: winapi.ShellIcon(path)}
 }
 
+// commandAlias is a query prefix that surfaces the file search start/stop row.
+// The minimum keeps a two-letter query such as "es" from matching rows that
+// merely contain those letters.
+type commandAlias struct {
+	text string
+	min  int
+}
+
+var everythingCommandAliases = []commandAlias{
+	{"everything", 2},
+	{"es", 2},
+	{"文件搜索", 3},
+}
+
+var winboxCommandAliases = []commandAlias{
+	{"winbox", 2},
+	{"设置", 1},
+}
+
+func matchesAlias(query string, aliases []commandAlias) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	length := len([]rune(q))
+	if length == 0 {
+		return false
+	}
+	for _, alias := range aliases {
+		if length >= alias.min && strings.HasPrefix(alias.text, q) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesEverythingCommand(query string) bool {
+	return matchesAlias(query, everythingCommandAliases)
+}
+
+// everythingCommand is the row that starts or stops the file search instance.
+// Its label follows the state, so one row always offers the next step.
+// commandOpenSettings is the path of the row that opens WinBox settings, which
+// keeps the footer free of a separate button.
+const commandOpenSettings = "winbox:settings"
+
+// winboxCommand opens WinBox settings from the result list.
+func (l *launcher) winboxCommand() (target, bool) {
+	if !matchesAlias(l.query, winboxCommandAliases) {
+		return target{}, false
+	}
+	return target{
+		Name:       "打开 WinBox 设置",
+		Path:       commandOpenSettings,
+		Kind:       kindAction,
+		Source:     sourceCommand,
+		DetailPath: "搜索源、快捷键、文件搜索等都在设置里",
+	}, true
+}
+
+func (l *launcher) everythingCommand() (target, bool) {
+	if l.fileSearch == nil || !l.preferences.Everything.Enabled || !matchesEverythingCommand(l.query) {
+		return target{}, false
+	}
+	name := "启动 Everything"
+	detail := "未安装时先自动下载；启动需要在 UAC 里确认一次"
+	switch l.commandPhase {
+	case commandStarting:
+		name, detail = "正在启动 Everything…", "正在准备文件搜索"
+	case commandStopping:
+		name, detail = "正在停止 Everything…", "正在关闭文件搜索"
+	default:
+		if l.commandRunning {
+			name = "停止 Everything"
+			detail = "文件搜索正在运行，按 Enter 停止"
+		}
+	}
+	if l.commandNote != "" {
+		detail = l.commandNote
+	}
+	return target{Name: name, Path: "winbox:everything", Kind: kindAction, Source: sourceCommand, DetailPath: detail}, true
+}
+
+func (l *launcher) everythingAnswers() bool {
+	if l.fileSearch == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := l.fileSearch.Version(ctx)
+	return err == nil
+}
+
+// refreshCommandState asks whether the instance answers, so the row offers the
+// step that is actually possible. It is called when the query changes, at most
+// once a second.
+func (l *launcher) refreshCommandState() {
+	if l.fileSearch == nil || !l.preferences.Everything.Enabled || !matchesEverythingCommand(l.query) || l.commandBusy {
+		return
+	}
+	if time.Since(l.commandChecked) < time.Second {
+		return
+	}
+	l.commandChecked = time.Now()
+	go func() {
+		running := l.everythingAnswers()
+		mygo.RunOnMain(func() {
+			if l.commandRunning != running {
+				l.commandRunning = running
+				l.refreshCommandRow()
+			}
+		})
+	}()
+}
+
+func (l *launcher) setCommandNote(note string) {
+	l.commandNote = note
+	l.refreshCommandRow()
+}
+
+// refreshCommandRow rebuilds the result list, because the action row's label
+// and note are baked into the target the list was built from. Redrawing alone
+// would keep showing the state from the previous frame.
+func (l *launcher) refreshCommandRow() {
+	l.applyFilter()
+	l.fit()
+	if l.window != nil {
+		l.window.Invalidate()
+	}
+}
+
+// runEverythingCommand downloads what is missing, then starts the helper, or
+// stops the running instance. The launcher stays open so the row can turn into
+// the opposite step.
+func (l *launcher) runEverythingCommand() {
+	if l.fileSearch == nil || l.commandBusy || l.commandPhase != commandIdle {
+		return
+	}
+	l.problem = ""
+	if l.commandRunning {
+		l.stopEverythingFromLauncher()
+		return
+	}
+	l.startEverythingFromLauncher()
+}
+
+func (l *launcher) stopEverythingFromLauncher() {
+	dir := l.fileSearch.Dir()
+	l.commandBusy = true
+	l.commandPhase = commandStopping
+	l.setCommandNote("正在停止 Everything…")
+	go func() {
+		if everything.HostActive(dir) {
+			_ = everything.StopHost(dir)
+		} else {
+			// Nothing watches the instance, so ask it directly.
+			_ = everything.StopInstance(l.fileSearch.ProgramPath(), dir)
+		}
+		stopped := false
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			if !l.everythingAnswers() {
+				stopped = true
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		mygo.RunOnMain(func() {
+			l.commandBusy = false
+			l.commandPhase = commandIdle
+			l.commandNote = ""
+			l.commandChecked = time.Now()
+			l.commandRunning = !stopped
+			if !stopped {
+				l.problem = "Everything 没有在预期时间内停止。"
+			}
+			l.refreshCommandRow()
+		})
+	}()
+}
+
+func (l *launcher) componentReady(index int) bool {
+	snap := l.fileSearch.Snapshot()
+	if index == 0 {
+		return snap.Everything.State == everything.StateInstalled || snap.Everything.State == everything.StateExternal
+	}
+	return snap.ES.State == everything.StateInstalled
+}
+
+func downloadNote(index int, state everything.ComponentState) string {
+	name := everything.Components[index].Name
+	if state.State == everything.StateDownloading && state.Total > 0 {
+		return fmt.Sprintf("正在下载 %s %d%%", name, state.Downloaded*100/state.Total)
+	}
+	return "正在下载 " + name + "…"
+}
+
+func (l *launcher) startEverythingFromLauncher() {
+	dir := l.fileSearch.Dir()
+	l.commandBusy = true
+	l.commandPhase = commandStarting
+	l.setCommandNote("正在准备 Everything…")
+	go func() {
+		for index, component := range everything.Components {
+			if l.componentReady(index) {
+				continue
+			}
+			mygo.RunOnMain(func() { l.setCommandNote("正在下载 " + component.Name + "…") })
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			err := l.fileSearch.Install(ctx, index, func() {
+				snap := l.fileSearch.Snapshot()
+				state := snap.Everything
+				if index == 1 {
+					state = snap.ES
+				}
+				mygo.RunOnMain(func() { l.setCommandNote(downloadNote(index, state)) })
+			})
+			cancel()
+			if err != nil {
+				message := "下载 " + component.Name + " 失败：" + err.Error()
+				l.finishCommand(message)
+				return
+			}
+		}
+		mygo.RunOnMain(func() { l.setCommandNote("正在启动 Everything…") })
+		err := everything.StartHost(dir, l.fileSearch.ProgramPath())
+		if err != nil {
+			if errors.Is(err, winapi.ErrElevationCancelled) {
+				l.finishCommand("已取消管理员授权，Everything 未启动。")
+			} else {
+				l.finishCommand("无法启动 Everything：" + err.Error())
+			}
+			return
+		}
+		running := false
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			time.Sleep(250 * time.Millisecond)
+			if l.everythingAnswers() {
+				running = true
+				break
+			}
+		}
+		mygo.RunOnMain(func() {
+			l.commandBusy = false
+			l.commandPhase = commandIdle
+			l.commandNote = ""
+			l.commandChecked = time.Now()
+			l.commandRunning = running
+			if !running {
+				l.problem = "Everything 没有在预期时间内启动。"
+			} else {
+				// The instance now answers, so file results become available.
+				l.filter()
+				l.fit()
+			}
+			if l.window != nil {
+				l.window.Invalidate()
+			}
+		})
+	}()
+}
+
+func (l *launcher) finishCommand(message string) {
+	mygo.RunOnMain(func() {
+		l.commandBusy = false
+		l.commandPhase = commandIdle
+		l.commandNote = ""
+		l.commandChecked = time.Now()
+		l.problem = message
+		l.refreshCommandRow()
+	})
+}
+
 // openMode selects what Enter does with a result.
 type openMode int
 
@@ -484,6 +757,16 @@ func (l *launcher) open(index int, mode openMode) {
 		return
 	}
 	item := l.results[index]
+	if item.Kind == kindAction {
+		// An action keeps the window open, so its label can turn into the
+		// opposite step once it finishes.
+		if item.Path == commandOpenSettings {
+			l.openSettings()
+			return
+		}
+		l.runEverythingCommand()
+		return
+	}
 	var err error
 	switch mode {
 	case openReveal:
@@ -521,7 +804,29 @@ func (l *launcher) open(index int, mode openMode) {
 	l.previous = 0
 }
 
+func commandIcon(phase commandPhase, running bool) func() *ui.SVG {
+	switch phase {
+	case commandStarting, commandStopping:
+		return lucide.RefreshCw
+	}
+	if running {
+		return lucide.CircleStop
+	}
+	return lucide.Play
+}
+
 func (l *launcher) itemIcon(c *ui.Context, item target) ui.Element {
+	if item.Kind == kindAction {
+		t := c.Theme()
+		color := t.TextMuted
+		switch {
+		case l.commandPhase != commandIdle:
+			color = t.Accent
+		case l.commandRunning:
+			color = t.Success
+		}
+		return components.Icon(c, commandIcon(l.commandPhase, l.commandRunning)).Size(16, 16).TextColor(color)
+	}
 	if item.Icon != nil {
 		if l.icons == nil {
 			l.icons = map[string]*ui.Bitmap{}
@@ -544,6 +849,8 @@ func iconFor(kind string) func() *ui.SVG {
 		return lucide.Folder
 	case kindFile:
 		return lucide.FileText
+	case kindAction:
+		return lucide.Power
 	}
 	return lucide.AppWindow
 }
@@ -558,6 +865,8 @@ func sourceIcon(source string) func() *ui.SVG {
 		return lucide.Keyboard
 	case sourceEverything:
 		return lucide.FileSearch
+	case sourceCommand:
+		return lucide.Zap
 	default:
 		return lucide.CircleQuestionMark
 	}
@@ -575,6 +884,8 @@ func kindIcon(kind string) func() *ui.SVG {
 		return lucide.FileText
 	case kindUWP:
 		return lucide.Package
+	case kindAction:
+		return lucide.Power
 	default:
 		return lucide.AppWindow
 	}
@@ -594,6 +905,8 @@ func kindLabel(kind string) string {
 		return "文件"
 	case kindFolder:
 		return "文件夹"
+	case kindAction:
+		return "操作"
 	}
 	return "传统应用"
 }
@@ -608,6 +921,8 @@ func sourceLabel(source string) string {
 		return "直接输入"
 	case sourceEverything:
 		return "Everything"
+	case sourceCommand:
+		return "快捷操作"
 	default:
 		return "其他来源"
 	}
@@ -623,6 +938,8 @@ func sourceDescription(source string) string {
 		return "此结果由搜索框中直接输入的网址或路径生成。"
 	case sourceEverything:
 		return "此结果由 WinBox 自己的 Everything 索引搜索得到。"
+	case sourceCommand:
+		return "此结果由 WinBox 提供，用于快速启停文件搜索。"
 	default:
 		return "此标签说明搜索结果的来源。"
 	}
@@ -642,6 +959,8 @@ func kindDescription(kind string) string {
 		return "文件：用默认程序打开，Shift+Enter 在资源管理器中定位。"
 	case kindFolder:
 		return "文件夹：在资源管理器中打开，Shift+Enter 定位到上一级。"
+	case kindAction:
+		return "操作：按 Enter 执行，不会打开文件；执行期间窗口保持打开。"
 	default:
 		return "此标签说明结果的应用类型。"
 	}
@@ -709,7 +1028,6 @@ func (l *launcher) view(c *ui.Context) {
 				l.input.OnShortcut(c, 0, ui.KeyUp, func() { l.move(-1) })
 				l.input.OnShortcut(c, ui.Ctrl, ui.KeyD, l.toggleDetails)
 				l.input.OnShortcut(c, ui.Ctrl, ui.KeyE, l.openFileSettings)
-				l.input.OnShortcut(c, ui.Ctrl, ui.KeyE, l.openFileSettings)
 				c.OnShortcut(0, ui.KeyEscape, func() {
 					if l.query != "" {
 						l.clear()
@@ -745,7 +1063,15 @@ func (l *launcher) view(c *ui.Context) {
 					row.Background(t.Text.Alpha(0.05))
 				}
 				row.Children(func() {
-					tile := ui.Box(c).Size(26, 26).Radius(design.RadiusControl).Center().Background(t.Text.Alpha(0.06))
+					tile := ui.Box(c).Size(26, 26).Radius(design.RadiusControl).Center()
+					switch {
+					case item.Kind == kindAction && l.commandPhase != commandIdle:
+						tile.Background(t.Accent.Alpha(0.10))
+					case item.Kind == kindAction && l.commandRunning:
+						tile.Background(t.Success.Alpha(0.12))
+					default:
+						tile.Background(t.Text.Alpha(0.06))
+					}
 					tile.Children(func() {
 						l.itemIcon(c, item)
 					})
@@ -753,7 +1079,7 @@ func (l *launcher) view(c *ui.Context) {
 						components.Text(c, item.Name).FontSize(design.FontBody).SingleLine().Ellipsis("…")
 						if !l.preferences.HideResultDetails {
 							detail := item.Path
-							if item.Kind == kindUWP {
+							if item.Kind == kindUWP || item.Kind == kindAction {
 								detail = item.DetailPath
 							}
 							if detail != "" {
@@ -771,10 +1097,7 @@ func (l *launcher) view(c *ui.Context) {
 			}).Fill()
 		}
 		ui.Row(c).FillWidth().Height(launcherFooter).Gap(design.SpaceL).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-				components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
-				components.IconButton(c, lucide.Settings(), "打开 WinBox 设置", components.IconButtonCompact).OnClick(l.openSettings)
-			})
+			components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
 			ui.Spacer(c)
 			l.hint(c, "↑↓", "选择")
 			l.hint(c, "Enter", "打开")
@@ -791,7 +1114,7 @@ func (l *launcher) view(c *ui.Context) {
 			}
 			switch {
 			case l.fileSearchDown:
-				l.hint(c, "Ctrl+E", "Everything 未运行")
+				l.hint(c, "Ctrl+E", "Everything 未启动")
 			case fileResult:
 			default:
 				detailState := "开"

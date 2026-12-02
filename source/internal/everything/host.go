@@ -173,12 +173,7 @@ func runHost(dir string, parentPID uint32, program string) error {
 // and leaves the instance running, so the wait is done on the process handle
 // instead.
 func stopEverything(program, dir string, child windows.Handle) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "-instance", Instance, "-exit")
-	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: hiddenWindow}
-	_ = cmd.Run()
+	_ = StopInstance(program, dir)
 	if child == 0 {
 		return nil
 	}
@@ -198,4 +193,15 @@ func instanceRunning(ctx context.Context, esPath string) bool {
 	cmd := exec.CommandContext(ctx, esPath, "-instance", Instance, "-get-everything-version")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: hiddenWindow}
 	return cmd.Run() == nil
+}
+
+// StopInstance asks a running instance to exit without a helper watching it.
+// It returns once the request is sent; the caller waits for the process itself.
+func StopInstance(program, dir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, "-instance", Instance, "-exit")
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: hiddenWindow}
+	return cmd.Run()
 }

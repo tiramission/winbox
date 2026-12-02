@@ -684,6 +684,12 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 							a.applySearch(next)
 						})
 					}},
+				{ID: "everything-source", Title: "Everything 文件", Description: "在全盘文件中搜索；需先在「文件搜索」页下载并启动", Keywords: []string{"搜索源", "everything", "文件", "全盘", "es"}, Leading: settingLeadingIcon(lucide.FileSearch),
+					Build: func(c *ui.Context) {
+						a.settingSwitch(c, a.preferences.Everything.Enabled, "Everything 文件", func(v bool) {
+							a.updateFileOptions(func(o *config.EverythingOptions) { o.Enabled = v })
+						})
+					}},
 			}},
 			{ID: "results", Title: "结果", Items: []components.SettingsItem{
 				{ID: "limit", Title: "结果数量", Description: "搜索窗口最多显示几条", Keywords: []string{"结果", "数量", "条数"},

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/tiramission/winbox/source/internal/config"
+	"github.com/tiramission/winbox/source/internal/everything"
 )
 
 func TestSearchRanksByMatchBeforeHistory(t *testing.T) {
@@ -716,5 +718,175 @@ func TestFileSearchPageShowsItsRows(t *testing.T) {
 	// Everything never outlives WinBox, so the page must not offer to keep it.
 	if tt.HasText("保留 Everything") {
 		t.Error("the page still offers to keep Everything running after WinBox exits")
+	}
+}
+
+func TestEverythingCommandMatching(t *testing.T) {
+	cases := map[string]bool{
+		"everything": true,
+		"ev":         true,
+		"es":         true,
+		"e":          false,
+		"文件搜索":      true,
+		"文件搜":       true,
+		"文件":         false,
+		"ex":         false,
+		"esx":        false,
+		"":           false,
+	}
+	for query, want := range cases {
+		if got := matchesEverythingCommand(query); got != want {
+			t.Errorf("matchesEverythingCommand(%q) = %v, want %v", query, got, want)
+		}
+	}
+}
+
+func TestEverythingCommandLabelFollowsTheState(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.EverythingOptions{Enabled: true, Limit: 5}}
+	l := launcher{preferences: &prefs, fileSearch: everything.New(t.TempDir()), query: "everything"}
+	command, ok := l.everythingCommand()
+	if !ok || command.Kind != kindAction || command.Name != "启动 Everything" {
+		t.Fatalf("stopped state row: %+v, %v", command, ok)
+	}
+	l.commandRunning = true
+	command, _ = l.everythingCommand()
+	if command.Name != "停止 Everything" {
+		t.Fatalf("running state row: %q", command.Name)
+	}
+	l.commandBusy = true
+	l.commandNote = "正在下载 Everything 45%"
+	command, _ = l.everythingCommand()
+	if command.DetailPath != "正在下载 Everything 45%" {
+		t.Fatalf("busy note not shown: %q", command.DetailPath)
+	}
+	// The row only exists when the feature is on and the query names it.
+	prefs.Everything.Enabled = false
+	if _, ok := l.everythingCommand(); ok {
+		t.Fatal("disabled file search still offered the command")
+	}
+	prefs.Everything.Enabled = true
+	l.query = "报告"
+	if _, ok := l.everythingCommand(); ok {
+		t.Fatal("an unrelated query offered the command")
+	}
+}
+
+func TestEverythingCommandIsListedFirst(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.EverythingOptions{Enabled: true, Limit: 5}}
+	l := launcher{
+		preferences: &prefs,
+		fileSearch:  everything.New(t.TempDir()),
+		entries:     []target{{Name: "Everything Viewer", Path: "app", Kind: kindApp}},
+		query:       "everything",
+	}
+	l.list.Selected = &l.selected
+	l.applyFilter()
+	if len(l.results) == 0 || l.results[0].Kind != kindAction {
+		t.Fatalf("command row is not first: %v", l.results)
+	}
+}
+
+func TestActionRowDoesNotOpenAPath(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.EverythingOptions{Enabled: true, Limit: 5}}
+	l := launcher{preferences: &prefs, query: "everything", lastQuery: "everything", focus: true}
+	l.list.Selected = &l.selected
+	l.results = []target{{Name: "启动 Everything", Path: "winbox:everything", Kind: kindAction, Source: sourceCommand}}
+
+	originalOpen := openLauncherTarget
+	defer func() { openLauncherTarget = originalOpen }()
+	opened := 0
+	openLauncherTarget = func(_ windows.Handle, _ string) error { opened++; return nil }
+
+	tt := ui.NewTester(l.view, 580, 354)
+	tt.Key(0, ui.KeyEnter)
+	if opened != 0 {
+		t.Fatalf("the action row opened a path %d times", opened)
+	}
+}
+
+func TestFileStatusTextDistinguishesRunningFromStopped(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.EverythingOptions{Enabled: true, Limit: 5}}
+	dir := t.TempDir()
+	for _, component := range everything.Components {
+		for _, name := range component.Entries {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	a := application{preferences: prefs, fileSearch: everything.New(dir)}
+	a.fileState = fileSearchState{running: true, version: "1.4.1.1032", count: 42}
+	if got := a.fileStatusText(); !strings.Contains(got, "运行中 · 索引 42 项") {
+		t.Fatalf("running text: %q", got)
+	}
+	a.fileState = fileSearchState{}
+	if got := a.fileStatusText(); !strings.HasPrefix(got, "已停止") {
+		t.Fatalf("stopped text: %q", got)
+	}
+	a.fileState.phase = filePhaseStarting
+	if got := a.fileStatusText(); !strings.Contains(got, "正在启动") {
+		t.Fatalf("starting text: %q", got)
+	}
+	a.fileState.phase = filePhaseStopping
+	if got := a.fileStatusText(); !strings.Contains(got, "正在停止") {
+		t.Fatalf("stopping text: %q", got)
+	}
+	a.fileState = fileSearchState{failure: "已取消管理员授权，Everything 未启动。"}
+	if got := a.fileStatusText(); !strings.Contains(got, "已取消管理员授权") {
+		t.Fatalf("failure text: %q", got)
+	}
+}
+
+func TestEverythingCommandNamesTheTransition(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.EverythingOptions{Enabled: true, Limit: 5}}
+	l := launcher{preferences: &prefs, fileSearch: everything.New(t.TempDir()), query: "everything"}
+	l.commandPhase = commandStarting
+	l.commandBusy = true
+	l.commandNote = "正在启动 Everything…"
+	if command, _ := l.everythingCommand(); command.Name != "正在启动 Everything…" {
+		t.Fatalf("starting row: %q", command.Name)
+	}
+	l.commandPhase = commandStopping
+	if command, _ := l.everythingCommand(); command.Name != "正在停止 Everything…" {
+		t.Fatalf("stopping row: %q", command.Name)
+	}
+}
+
+func TestWinboxCommandOpensSettings(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+	for _, query := range []string{"winbox", "wi", "设置"} {
+		l := launcher{preferences: &prefs, query: query}
+		command, ok := l.winboxCommand()
+		if !ok || command.Path != commandOpenSettings {
+			t.Fatalf("%q did not offer the settings row: %+v, %v", query, command, ok)
+		}
+	}
+	l := launcher{preferences: &prefs, query: "报告"}
+	if _, ok := l.winboxCommand(); ok {
+		t.Fatal("an unrelated query offered the settings row")
+	}
+
+	// Enter on the row opens settings instead of launching a path.
+	l = launcher{preferences: &prefs, query: "winbox", lastQuery: "winbox", focus: true}
+	l.list.Selected = &l.selected
+	l.results = []target{{Name: "打开 WinBox 设置", Path: commandOpenSettings, Kind: kindAction, Source: sourceCommand}}
+	opened := 0
+	l.onSettings = func() { opened++ }
+	originalOpen := openLauncherTarget
+	defer func() { openLauncherTarget = originalOpen }()
+	openLauncherTarget = func(_ windows.Handle, _ string) error { t.Fatal("the settings row opened a path"); return nil }
+	tt := ui.NewTester(l.view, 580, 354)
+	tt.Key(0, ui.KeyEnter)
+	if opened != 1 {
+		t.Fatalf("settings opened %d times", opened)
+	}
+}
+
+func TestLauncherFooterHasNoSettingsButton(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+	l := launcher{preferences: &prefs, focus: true}
+	tt := ui.NewTester(l.view, 580, 354)
+	if err := tt.Click("打开 WinBox 设置"); err == nil {
+		t.Fatal("the footer still shows a settings button")
 	}
 }

@@ -20,6 +20,16 @@ import (
 	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
+// fileSearchPhase marks a start or stop that is still in progress, so the page
+// can say what is happening instead of showing the previous state.
+type fileSearchPhase int
+
+const (
+	filePhaseIdle fileSearchPhase = iota
+	filePhaseStarting
+	filePhaseStopping
+)
+
 // fileSearchState caches the running state of WinBox's Everything, so drawing
 // the settings page never launches a query itself.
 type fileSearchState struct {
@@ -28,6 +38,10 @@ type fileSearchState struct {
 	version string
 	count   int
 	busy    bool
+	phase   fileSearchPhase
+	// failure is why the last start or stop did not happen, shown until the
+	// next successful transition.
+	failure string
 }
 
 // fileSettingsGroups is the "文件搜索" page: the switch, the install state of
@@ -41,7 +55,7 @@ func (a *application) fileSettingsGroups(c *ui.Context) []components.SettingsGro
 						a.updateFileOptions(func(o *config.EverythingOptions) { o.Enabled = v })
 					})
 				}},
-			{ID: "status", Title: "运行状态", Description: a.fileStatusText(), Keywords: []string{"运行", "状态", "启动", "停止", "everything", "索引", "管理员"},
+			{ID: "status", Title: "运行状态", Description: a.fileStatusText(), Leading: func(c *ui.Context) { a.fileStatusDot(c) }, DescriptionContent: func(c *ui.Context) { a.fileStatusLine(c) }, Keywords: []string{"运行", "状态", "启动", "停止", "everything", "索引", "管理员"},
 				Build: func(c *ui.Context) { a.fileStatusControls(c) }},
 		}},
 		{ID: "download", Title: "下载", Items: []components.SettingsItem{
@@ -82,8 +96,19 @@ func (a *application) fileSnapshot() everything.Snapshot {
 	return a.fileSearch.Snapshot()
 }
 
-// fileStatusText describes what the user would get right now.
+// fileStatusText is what the page says about the instance: the step in
+// progress, why the last one failed, or the difference between running and
+// stopped.
 func (a *application) fileStatusText() string {
+	switch a.fileState.phase {
+	case filePhaseStarting:
+		return "正在启动 Everything…（等待管理员授权）"
+	case filePhaseStopping:
+		return "正在停止 Everything…"
+	}
+	if a.fileState.failure != "" {
+		return a.fileState.failure
+	}
 	if !a.preferences.Everything.Enabled {
 		return "已关闭"
 	}
@@ -97,28 +122,59 @@ func (a *application) fileStatusText() string {
 		return "未下载 ES 命令行"
 	case snap.Everything.State == everything.StateFailed || snap.ES.State == everything.StateFailed:
 		return "下载失败，可重试"
-	case a.fileStatus().busy:
-		return "正在检查运行状态…"
-	case !a.fileStatus().running:
-		return "未运行：启动需要管理员权限，每次启动都会请求确认"
+	case !a.fileState.running:
+		return "已停止 · 启动需要管理员权限"
 	}
-	status := a.fileStatus()
-	if status.version != "" {
-		return fmt.Sprintf("运行中 · 索引 %d 项 · Everything %s", status.count, status.version)
+	if a.fileState.version != "" {
+		return fmt.Sprintf("运行中 · 索引 %d 项 · Everything %s", a.fileState.count, a.fileState.version)
 	}
-	return fmt.Sprintf("运行中 · 索引 %d 项", status.count)
+	return fmt.Sprintf("运行中 · 索引 %d 项", a.fileState.count)
 }
 
-func (a *application) fileStatus() fileSearchState {
-	return a.fileState
+// fileStatusLine draws the status with a colored dot: green while it runs,
+// accent while it starts or stops, muted when it is stopped, red after a
+// failure.
+func (a *application) fileStatusColor(c *ui.Context) ui.Color {
+	t := c.Theme()
+	switch {
+	case a.fileState.phase != filePhaseIdle:
+		return t.Accent
+	case a.fileState.failure != "":
+		return t.Danger
+	case a.fileState.running:
+		return t.Success
+	}
+	return t.TextMuted
+}
+
+// fileStatusDot sits before the row title, so the state reads at a glance.
+func (a *application) fileStatusDot(c *ui.Context) {
+	ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(a.fileStatusColor(c))
+}
+
+// fileStatusLine colors the state text itself: accent while it starts or
+// stops, red after a failure, green while it runs, muted when stopped.
+func (a *application) fileStatusLine(c *ui.Context) {
+	components.Text(c, a.fileStatusText()).FontSize(design.FontHint).TextColor(a.fileStatusColor(c))
+}
+
+func transitionButton(c *ui.Context, label string) {
+	components.Button(c, label, components.ButtonSecondary).Disabled(true).Opacity(0.45)
 }
 
 func (a *application) fileStatusControls(c *ui.Context) {
-	status := a.fileStatus()
 	snap := a.fileSnapshot()
 	ready := (snap.Everything.State == everything.StateInstalled || snap.Everything.State == everything.StateExternal) && snap.ES.State == everything.StateInstalled
 	ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-		if status.running {
+		switch a.fileState.phase {
+		case filePhaseStarting:
+			transitionButton(c, "正在启动…")
+			return
+		case filePhaseStopping:
+			transitionButton(c, "正在停止…")
+			return
+		}
+		if a.fileState.running {
 			components.Button(c, "立即停止", components.ButtonSecondary).Label("立即停止 Everything").OnClick(a.stopEverything)
 			return
 		}
@@ -339,50 +395,108 @@ func waitForHostExit(dir string, timeout time.Duration) {
 }
 
 func (a *application) startEverything() {
-	if a.fileSearch == nil {
+	if a.fileSearch == nil || a.fileState.phase != filePhaseIdle {
 		return
 	}
+	a.fileState.phase = filePhaseStarting
+	a.fileState.failure = ""
+	a.invalidateFilePage()
+	dir, program := a.fileSearch.Dir(), a.fileSearch.ProgramPath()
 	// The shell call stays up while Windows shows its consent prompt, so it
 	// must not run on the thread that draws the page.
-	program := a.fileSearch.ProgramPath()
-	dir := a.fileSearch.Dir()
 	go func() {
 		err := everything.StartHost(dir, program)
-		mygo.RunOnMain(func() {
-			switch {
-			case errors.Is(err, winapi.ErrElevationCancelled):
-				a.toastMessage, a.toastKind = "已取消管理员授权，Everything 未启动", "warning"
-			case err != nil:
-				a.toastMessage, a.toastKind = "无法启动 Everything："+err.Error(), "danger"
-			default:
-				a.toastMessage, a.toastKind = "正在启动 Everything…", "success"
-			}
-			if a.settings != nil {
-				a.settings.Invalidate()
-			}
-			time.AfterFunc(time.Second, func() {
-				mygo.RunOnMain(func() { a.refreshFileSearchStatus() })
+		if err != nil {
+			mygo.RunOnMain(func() {
+				a.fileState.phase = filePhaseIdle
+				if errors.Is(err, winapi.ErrElevationCancelled) {
+					a.fileState.failure = "已取消管理员授权，Everything 未启动。"
+				} else {
+					a.fileState.failure = "无法启动 Everything：" + err.Error()
+				}
+				a.invalidateFilePage()
 			})
+			return
+		}
+		running := false
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			time.Sleep(250 * time.Millisecond)
+			if a.fileSearchAnswers() {
+				running = true
+				break
+			}
+		}
+		mygo.RunOnMain(func() {
+			a.fileState.phase = filePhaseIdle
+			a.fileState.checked = time.Now()
+			a.fileState.running = running
+			if running {
+				a.fileState.failure = ""
+			} else {
+				a.fileState.failure = "Everything 没有在预期时间内启动。"
+			}
+			a.invalidateFilePage()
+			a.refreshFileSearchStatus()
 		})
 	}()
 }
 
 func (a *application) stopEverything() {
-	if a.fileSearch == nil {
+	if a.fileSearch == nil || a.fileState.phase != filePhaseIdle || !a.fileState.running {
 		return
 	}
-	err := everything.StopHost(a.fileSearch.Dir())
-	if err != nil {
-		a.toastMessage, a.toastKind = "无法停止 Everything："+err.Error(), "danger"
-	} else {
-		a.toastMessage, a.toastKind = "正在停止 Everything…", "success"
-	}
+	a.fileState.phase = filePhaseStopping
+	a.fileState.failure = ""
+	a.invalidateFilePage()
+	dir := a.fileSearch.Dir()
+	go func() {
+		if everything.HostActive(dir) {
+			_ = everything.StopHost(dir)
+		} else {
+			// Nothing watches the instance, so ask it directly.
+			_ = everything.StopInstance(a.fileSearch.ProgramPath(), dir)
+		}
+		stopped := false
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			if !a.fileSearchAnswers() {
+				stopped = true
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		mygo.RunOnMain(func() {
+			a.fileState.phase = filePhaseIdle
+			a.fileState.checked = time.Now()
+			a.fileState.running = !stopped
+			if stopped {
+				a.fileState.version, a.fileState.count = "", 0
+				a.fileState.failure = ""
+			} else {
+				a.fileState.failure = "Everything 没有在预期时间内停止。"
+			}
+			a.invalidateFilePage()
+			a.scheduleFileStatusRefresh()
+		})
+	}()
+}
+
+func (a *application) invalidateFilePage() {
 	if a.settings != nil {
 		a.settings.Invalidate()
 	}
-	time.AfterFunc(time.Second, func() {
-		mygo.RunOnMain(func() { a.refreshFileSearchStatus() })
-	})
+}
+
+// fileSearchAnswers reports whether the instance answers right now.
+func (a *application) fileSearchAnswers() bool {
+	if a.fileSearch == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := a.fileSearch.Version(ctx)
+	return err == nil
 }
 
 func (a *application) chooseExternalEverything() {
@@ -450,7 +564,7 @@ func (a *application) checkFileSearchUpdates() {
 // size. It is called when the page opens and after each action, never while
 // the page is drawing.
 func (a *application) refreshFileSearchStatus() {
-	if a.fileSearch == nil || a.fileState.busy {
+	if a.fileSearch == nil || a.fileState.busy || a.fileState.phase != filePhaseIdle {
 		return
 	}
 	snap := a.fileSearch.Snapshot()
@@ -470,10 +584,16 @@ func (a *application) refreshFileSearchStatus() {
 			count, _ = a.fileSearch.Count(ctx)
 		}
 		mygo.RunOnMain(func() {
-			a.fileState = fileSearchState{checked: time.Now(), running: err == nil, version: version, count: count}
-			if a.settings != nil {
-				a.settings.Invalidate()
+			a.fileState.checked = time.Now()
+			a.fileState.running = err == nil
+			a.fileState.version = version
+			a.fileState.count = count
+			a.fileState.busy = false
+			if err == nil {
+				// The instance answers, so a previous failure is no longer true.
+				a.fileState.failure = ""
 			}
+			a.invalidateFilePage()
 			a.scheduleFileStatusRefresh()
 		})
 	}()
