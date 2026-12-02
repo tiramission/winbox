@@ -6,6 +6,7 @@
   "out": "../dist",
   "updates": {
     "publicKey": "JzAG4NFdFWoEyWhYvuqrbLoLeOUjF9JikmoX4cyfyC4=",
-    "github": "tiramission/winbox"
+    "github": "tiramission/winbox",
+    "changelog": "../CHANGELOG.md"
   }
 }
