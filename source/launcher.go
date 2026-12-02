@@ -1,19 +1,25 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
+	"github.com/tiramission/winbox/source/internal/everything"
 	"github.com/tiramission/winbox/source/internal/winapi"
 	"golang.org/x/sys/windows"
 )
@@ -31,6 +37,11 @@ const (
 	launcherMaxH    = 480
 	launcherRecent  = 5
 	startAppsFile   = "start-apps.json"
+	// fileSearchDelay is how long typing has to pause before a file query
+	// starts, and fileSearchTimeout bounds one query so a busy index cannot
+	// stall the launcher.
+	fileSearchDelay   = 200 * time.Millisecond
+	fileSearchTimeout = 800 * time.Millisecond
 )
 
 type launcher struct {
@@ -53,6 +64,14 @@ type launcher struct {
 	preferences               *config.Preferences
 	onSettings                func()
 	onToggleDetails           func(show bool)
+	onFileSettings            func()
+	fileSearch                *everything.Manager
+	files                     []target
+	fileQuery                 string
+	fileGeneration            int
+	fileTimer                 *time.Timer
+	fileSearchDown            bool
+	submitMods                ui.Modifiers
 }
 
 // refresh rebuilds the index for the current search sources. A newer request
@@ -203,6 +222,7 @@ func (l *launcher) toggle() {
 		l.list.OnSubmit = l.activate
 	}
 	l.query, l.lastQuery, l.problem = "", "", ""
+	l.files, l.fileQuery, l.fileSearchDown = nil, "", false
 	l.filter()
 	l.focus = true
 	l.fit()
@@ -213,6 +233,32 @@ func (l *launcher) toggle() {
 	if !l.loading {
 		l.refresh(false)
 	}
+	l.checkFileSearch()
+}
+
+// checkFileSearch asks whether the file search instance answers, so the footer
+// can say it is not running before the first query. The check is a single ES
+// call and never starts or elevates Everything.
+func (l *launcher) checkFileSearch() {
+	if l.fileSearch == nil || !l.preferences.Everything.Enabled {
+		l.fileSearchDown = false
+		return
+	}
+	if !l.fileSearch.Ready() {
+		l.fileSearchDown = true
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, err := l.fileSearch.Version(ctx)
+		mygo.RunOnMain(func() {
+			l.fileSearchDown = err != nil
+			if l.window != nil {
+				l.window.Invalidate()
+			}
+		})
+	}()
 }
 
 func (l *launcher) place() {
@@ -231,9 +277,37 @@ func (l *launcher) dismiss() {
 	if l.window == nil {
 		return
 	}
+	if l.fileTimer != nil {
+		l.fileTimer.Stop()
+		l.fileTimer = nil
+	}
+	l.fileGeneration++
 	l.window.Hide()
 	winapi.RestoreForeground(l.previous)
 	l.previous = 0
+}
+
+// openFileSettings jumps to the settings page that installs and starts file
+// search. It never downloads or elevates anything by itself.
+func (l *launcher) openFileSettings() {
+	if l.window != nil {
+		l.window.Hide()
+		l.previous = 0
+	}
+	if l.onFileSettings != nil {
+		l.onFileSettings()
+	}
+}
+
+// hasFileResult reports whether the list includes an Everything hit, which is
+// when Shift+Enter is worth offering.
+func (l *launcher) hasFileResult() bool {
+	for _, item := range l.results {
+		if item.Source == sourceEverything {
+			return true
+		}
+	}
+	return false
 }
 
 // openSettings hides the launcher without restoring the previous foreground
@@ -267,9 +341,18 @@ func (l *launcher) clear() {
 }
 
 func (l *launcher) filter() {
+	l.applyFilter()
+	l.scheduleFiles()
+}
+
+// applyFilter ranks the application sources and appends the file results that
+// already belong to the current query. File results arrive asynchronously, so
+// they are merged only once their query matches what is typed now.
+func (l *launcher) applyFilter() {
 	options := l.preferences.Search
+	query := strings.TrimSpace(l.query)
 	var results []target
-	if strings.TrimSpace(l.query) == "" {
+	if query == "" {
 		results = l.recent
 	} else {
 		results = searchApps(l.entries, l.query, l.history, options.History, 0)
@@ -280,32 +363,161 @@ func (l *launcher) filter() {
 	if len(results) > options.Limit {
 		results = results[:options.Limit]
 	}
+	if query != "" && l.fileQuery == query && len(l.files) > 0 {
+		results = mergeFiles(results, l.files, options.Limit)
+	}
 	l.results = results
 	l.selected = 0
 	l.list.ScrollTo(0, ui.Start)
 }
 
+// scheduleFiles starts one file query after the typing pause. A newer query
+// supersedes the timer and any query already running, so results for a stale
+// query never appear.
+func (l *launcher) scheduleFiles() {
+	if l.fileTimer != nil {
+		l.fileTimer.Stop()
+		l.fileTimer = nil
+	}
+	l.fileGeneration++
+	query := strings.TrimSpace(l.query)
+	if l.fileSearch == nil || !l.preferences.Everything.Enabled {
+		l.files, l.fileQuery, l.fileSearchDown = nil, "", false
+		return
+	}
+	if !l.fileSearch.Ready() {
+		// Installed files are missing: there is nothing to ask. A previous
+		// "not running" note stays until a query answers again.
+		l.files, l.fileQuery, l.fileSearchDown = nil, "", true
+		return
+	}
+	if query == "" {
+		l.files, l.fileQuery = nil, ""
+		return
+	}
+	generation := l.fileGeneration
+	limit := l.fileLimit()
+	syntax := l.preferences.Everything.AllowSyntax
+	l.fileTimer = time.AfterFunc(fileSearchDelay, func() {
+		l.runFileQuery(generation, query, limit, syntax)
+	})
+}
+
+func (l *launcher) fileLimit() int {
+	limit := l.preferences.Everything.Limit
+	if total := l.preferences.Search.Limit; total > 0 && limit > total {
+		return total
+	}
+	return limit
+}
+
+// runFileQuery asks Everything for files in the background and posts the
+// result to the UI thread only while the query is still current.
+func (l *launcher) runFileQuery(generation int, query string, limit int, syntax bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), fileSearchTimeout)
+	defer cancel()
+	entries, err := l.fileSearch.Search(ctx, query, max(limit, 2), syntax)
+	files := make([]target, 0, len(entries))
+	for _, entry := range entries {
+		files = append(files, fileTarget(entry.Path, entry.Dir))
+	}
+	mygo.RunOnMain(func() {
+		if generation != l.fileGeneration {
+			return
+		}
+		l.fileQuery = query
+		l.files = files
+		l.fileSearchDown = err != nil
+		l.applyFilter()
+		l.fit()
+		if l.window != nil {
+			l.window.Invalidate()
+		}
+	})
+}
+
+// fileTarget turns an Everything hit into a launcher row.
+func fileTarget(path string, dir bool) target {
+	kind := kindFile
+	if dir {
+		kind = kindFolder
+	}
+	return target{Name: filepath.Base(path), Path: path, Kind: kind, Source: sourceEverything, DetailPath: path, Icon: winapi.ShellIcon(path)}
+}
+
+// openMode selects what Enter does with a result.
+type openMode int
+
+const (
+	openDefault openMode = iota
+	openReveal
+	openCopy
+)
+
+// The effects are variables so tests can record what a key would open.
+var (
+	openLauncherTarget   = openWithShell
+	revealLauncherTarget = revealInExplorer
+	copyLauncherText     = func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) }
+)
+
+func openWithShell(handle windows.Handle, path string) error {
+	target, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(handle, nil, target, nil, nil, 1)
+}
+
+func revealInExplorer(path string) error {
+	cmd := exec.Command("explorer.exe", "/select,"+path)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd.Start()
+}
+
 func (l *launcher) activate(index int) {
+	l.open(index, openDefault)
+}
+
+func (l *launcher) open(index int, mode openMode) {
 	if index < 0 || index >= len(l.results) {
 		return
 	}
 	item := l.results[index]
-	path, err := windows.UTF16PtrFromString(item.Path)
-	if err == nil {
-		err = windows.ShellExecute(windows.Handle(l.window.NativeHandle()), nil, path, nil, nil, 1)
+	var err error
+	switch mode {
+	case openReveal:
+		err = revealLauncherTarget(item.Path)
+	case openCopy:
+		err = copyLauncherText(item.Path)
+	default:
+		var handle windows.Handle
+		if l.window != nil {
+			handle = windows.Handle(l.window.NativeHandle())
+		}
+		err = openLauncherTarget(handle, item.Path)
 	}
 	if err != nil {
-		l.problem = "无法打开「" + item.Name + "」。请检查路径或应用是否可用。"
+		switch mode {
+		case openReveal:
+			l.problem = "无法在资源管理器中定位「" + item.Name + "」。"
+		case openCopy:
+			l.problem = "无法复制「" + item.Name + "」的路径。"
+		default:
+			l.problem = "无法打开「" + item.Name + "」。请检查路径或应用是否可用。"
+		}
 		return
 	}
-	if item.Kind == kindApp || item.Kind == kindUWP {
+	if mode == openDefault && (item.Kind == kindApp || item.Kind == kindUWP) {
 		if l.history == nil {
 			l.history = make(map[string]int64)
 		}
 		l.history[item.Path] = time.Now().UnixNano()
 		_ = config.Save(l.historyPath, l.history)
 	}
-	l.window.Hide()
+	if l.window != nil {
+		l.window.Hide()
+	}
 	l.previous = 0
 }
 
@@ -328,8 +540,10 @@ func iconFor(kind string) func() *ui.SVG {
 	switch kind {
 	case kindURL:
 		return lucide.Globe
-	case kindPath:
+	case kindPath, kindFolder:
 		return lucide.Folder
+	case kindFile:
+		return lucide.FileText
 	}
 	return lucide.AppWindow
 }
@@ -342,6 +556,8 @@ func sourceIcon(source string) func() *ui.SVG {
 		return lucide.Boxes
 	case sourceDirect:
 		return lucide.Keyboard
+	case sourceEverything:
+		return lucide.FileSearch
 	default:
 		return lucide.CircleQuestionMark
 	}
@@ -353,8 +569,10 @@ func kindIcon(kind string) func() *ui.SVG {
 		return lucide.AppWindow
 	case kindURL:
 		return lucide.Globe
-	case kindPath:
+	case kindPath, kindFolder:
 		return lucide.Folder
+	case kindFile:
+		return lucide.FileText
 	case kindUWP:
 		return lucide.Package
 	default:
@@ -372,6 +590,10 @@ func kindLabel(kind string) string {
 		return "路径"
 	case kindUWP:
 		return "打包应用"
+	case kindFile:
+		return "文件"
+	case kindFolder:
+		return "文件夹"
 	}
 	return "传统应用"
 }
@@ -384,6 +606,8 @@ func sourceLabel(source string) string {
 		return "应用列表"
 	case sourceDirect:
 		return "直接输入"
+	case sourceEverything:
+		return "Everything"
 	default:
 		return "其他来源"
 	}
@@ -397,6 +621,8 @@ func sourceDescription(source string) string {
 		return "此结果来自 Windows 已安装的打包应用列表。"
 	case sourceDirect:
 		return "此结果由搜索框中直接输入的网址或路径生成。"
+	case sourceEverything:
+		return "此结果由 WinBox 自己的 Everything 索引搜索得到。"
 	default:
 		return "此标签说明搜索结果的来源。"
 	}
@@ -412,6 +638,10 @@ func kindDescription(kind string) string {
 		return "网址：将在默认浏览器中打开。"
 	case kindPath:
 		return "本地路径：将在 Windows 中打开。"
+	case kindFile:
+		return "文件：用默认程序打开，Shift+Enter 在资源管理器中定位。"
+	case kindFolder:
+		return "文件夹：在资源管理器中打开，Shift+Enter 定位到上一级。"
 	default:
 		return "此标签说明结果的应用类型。"
 	}
@@ -432,19 +662,54 @@ func (l *launcher) view(c *ui.Context) {
 	design.ApplyVibrant(c)
 	t := c.Theme()
 	root := ui.Column(c).Fill().Padding(launcherPadding).Gap(launcherGap)
+	// The text box takes Enter for its submission gesture together with any
+	// modifier, so the modifiers are recorded as the key arrives and the
+	// submission decides what to do from them.
+	root.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind != ui.InputKeyDown || ev.Key != ui.KeyEnter {
+			return
+		}
+		// A text box submits on Enter and on Shift+Enter but ignores
+		// Ctrl+Enter, so the copy gesture is taken here while the other two
+		// are read from the submission that follows.
+		if ev.Mods&ui.Ctrl != 0 {
+			if !ev.Repeat {
+				l.open(l.selected, openCopy)
+			}
+			return
+		}
+		l.submitMods = ev.Mods
+	})
 	root.Children(func() {
 		field := ui.Box(c).FillWidth().Height(launcherInput)
 		field.Children(func() {
-			input := components.TextBox(c, &l.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).Label("搜索应用").Placeholder("搜索应用，或输入网址、本地路径").FillWidth().Bind(&l.input)
+			label, placeholder := "搜索应用", "搜索应用，或输入网址、本地路径"
+			if l.preferences.Everything.Enabled {
+				label, placeholder = "搜索应用或文件", "搜索应用、文件，或输入网址、本地路径"
+			}
+			input := components.TextBox(c, &l.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).Label(label).Placeholder(placeholder).FillWidth().Bind(&l.input)
 			if l.focus {
 				l.focus = false
 				l.input.Focus(c)
 			}
-			input.OnSubmit(func() { l.activate(l.selected) })
+			input.OnSubmit(func() {
+				mods := l.submitMods
+				l.submitMods = 0
+				switch {
+				case mods&ui.Shift != 0:
+					l.open(l.selected, openReveal)
+				case mods&ui.Ctrl != 0:
+					l.open(l.selected, openCopy)
+				default:
+					l.activate(l.selected)
+				}
+			})
 			if !input.Composing() {
 				l.input.OnShortcut(c, 0, ui.KeyDown, func() { l.move(1) })
 				l.input.OnShortcut(c, 0, ui.KeyUp, func() { l.move(-1) })
 				l.input.OnShortcut(c, ui.Ctrl, ui.KeyD, l.toggleDetails)
+				l.input.OnShortcut(c, ui.Ctrl, ui.KeyE, l.openFileSettings)
+				l.input.OnShortcut(c, ui.Ctrl, ui.KeyE, l.openFileSettings)
 				c.OnShortcut(0, ui.KeyEscape, func() {
 					if l.query != "" {
 						l.clear()
@@ -513,16 +778,28 @@ func (l *launcher) view(c *ui.Context) {
 			ui.Spacer(c)
 			l.hint(c, "↑↓", "选择")
 			l.hint(c, "Enter", "打开")
+			// With a file result on screen Shift+Enter explains itself better
+			// than the details toggle, which still works.
+			fileResult := l.hasFileResult()
+			if fileResult {
+				l.hint(c, "Shift+Enter", "定位")
+			}
 			if l.query != "" {
 				l.hint(c, "Esc", "清空")
 			} else {
 				l.hint(c, "Esc", "关闭")
 			}
-			detailState := "开"
-			if l.preferences.HideResultDetails {
-				detailState = "关"
+			switch {
+			case l.fileSearchDown:
+				l.hint(c, "Ctrl+E", "Everything 未运行")
+			case fileResult:
+			default:
+				detailState := "开"
+				if l.preferences.HideResultDetails {
+					detailState = "关"
+				}
+				l.hint(c, "Ctrl+D", "详情 "+detailState)
 			}
-			l.hint(c, "Ctrl+D", "详情 "+detailState)
 		})
 	})
 }

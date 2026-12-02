@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- 设置新增「文件搜索」：由用户主动下载 WinBox 自己的便携 Everything 与 ES 命令行，SHA256 与 Authenticode 签名双重校验，可取消、重试、移除，也可登记本地已有的 Everything.exe。
+- 快速运行可把全盘文件结果排在应用结果之后，来源与类型分别标注；`Enter` 打开、`Shift+Enter` 定位、`Ctrl+Enter` 复制路径，`Ctrl+E` 打开文件搜索设置。
+- Everything 只在设置页手动启动，经一次 UAC 由 `--everything-host` 宿主进程托管，WinBox 始终以普通权限运行；宿主监视 WinBox 与 Everything 两个进程，退出、被结束或崩溃时都不会留下残留进程。
+
+### Changed
+
+- Everything 不脱离 WinBox 运行：退出、被任务管理器结束或崩溃时一并停止，不提供「保留继续运行」的选项。
+- PRD 将「全盘文件搜索」移出「明确不做」，新增文件搜索一节，说明权限、UAC 与手动下载约束。
+
 ## [0.5.4] - 2026-12-01
 
 - 设置新增「快捷键管理」，可集中修改快速运行和截图贴图的快捷键。

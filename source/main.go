@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
+	"github.com/tiramission/winbox/source/internal/everything"
 	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
@@ -67,9 +69,24 @@ type application struct {
 	updateWindow     *mygo.Window
 	updateCancel     context.CancelFunc
 	refreshCancel    context.CancelFunc
+	fileSearch       *everything.Manager
+	fileState        fileSearchState
 }
 
 func main() {
+	// A console-subsystem development build would otherwise show a console
+	// window for the app, and another one for the elevated helper. A console
+	// shared with a terminal is left alone.
+	winapi.HideOwnConsole()
+	// The elevated file search helper starts here and does nothing else: it
+	// must not take the single-instance lock, create a tray icon or register a
+	// shortcut.
+	if pid, program, hostDir, ok := everythingHostArgs(os.Args[1:]); ok {
+		if err := everything.RunHost(pid, program, hostDir); err != nil {
+			log.Print(err)
+		}
+		return
+	}
 	mygo.App.SetName("WinBox")
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
@@ -116,6 +133,7 @@ func main() {
 		if a.refreshCancel != nil {
 			a.refreshCancel()
 		}
+		a.stopFileSearch()
 		a.screen.closeSelection()
 		for _, key := range a.runtimeKeys {
 			if key != "" {
@@ -139,6 +157,33 @@ const (
 	actionQuick    = "quick"
 	actionCapture  = "capture"
 )
+
+// everythingHostArgs reads the helper arguments. They are parsed before any
+// user interface exists, so a missing or malformed value simply means this
+// launch is the normal application. program and dir may be empty, which selects
+// the copy and directory of this process.
+func everythingHostArgs(args []string) (uint32, string, string, bool) {
+	var pid uint32
+	var program, dir string
+	found := false
+	for i := 0; i < len(args); i++ {
+		switch {
+		case strings.EqualFold(args[i], "--everything-host") && i+1 < len(args):
+			if value, err := strconv.ParseUint(args[i+1], 10, 32); err == nil && value > 0 {
+				pid = uint32(value)
+				found = true
+			}
+			i++
+		case strings.EqualFold(args[i], "--everything-program") && i+1 < len(args):
+			program = args[i+1]
+			i++
+		case strings.EqualFold(args[i], "--everything-dir") && i+1 < len(args):
+			dir = args[i+1]
+			i++
+		}
+	}
+	return pid, program, dir, found
+}
 
 // launchAction reads the flags a launch was given, in order of priority.
 func launchAction(args []string) string {
@@ -223,10 +268,45 @@ func (a *application) start() error {
 	a.launcher.preferences = &a.preferences
 	a.launcher.onSettings = a.showSettings
 	a.launcher.onToggleDetails = a.updateResultDetails
+	a.launcher.onFileSettings = func() {
+		a.openCategory(categoryFiles)
+		a.showSettings()
+	}
+	a.startFileSearch()
 	a.launcher.refresh(false)
 	a.scheduleAppRefresh()
 	a.syncTray()
 	return nil
+}
+
+// startFileSearch connects the launcher to WinBox's own Everything copy. It
+// only reads the install state; nothing is downloaded or started here.
+func (a *application) startFileSearch() {
+	dir, err := everything.Dir()
+	if err != nil {
+		return
+	}
+	a.fileSearch = everything.New(dir)
+	a.fileSearch.SetChanged(func() {
+		mygo.RunOnMain(func() {
+			if a.settings != nil {
+				a.settings.Invalidate()
+			}
+		})
+	})
+	if a.preferences.Everything.External != "" {
+		_ = a.fileSearch.SetExternal(a.preferences.Everything.External)
+	}
+	a.launcher.fileSearch = a.fileSearch
+}
+
+// stopFileSearch makes sure the helper finishes with WinBox. The helper also
+// notices the exit itself, so this only has to leave the request behind.
+func (a *application) stopFileSearch() {
+	if a.fileSearch == nil || !a.preferences.Everything.Enabled || !everything.HostActive(a.fileSearch.Dir()) {
+		return
+	}
+	_ = everything.StopHost(a.fileSearch.Dir())
 }
 
 // scheduleAppRefresh periodically rebuilds the launcher index in the background.

@@ -6,13 +6,16 @@ type target = apps.Target
 type appCache = apps.Cache
 
 const (
-	kindApp          = apps.KindApp
-	kindURL          = apps.KindURL
-	kindPath         = apps.KindPath
-	kindUWP          = apps.KindUWP
-	sourceStartMenu  = apps.SourceStartMenu
-	sourceAppsFolder = apps.SourceAppsFolder
-	sourceDirect     = apps.SourceDirect
+	kindApp           = apps.KindApp
+	kindURL           = apps.KindURL
+	kindPath          = apps.KindPath
+	kindUWP           = apps.KindUWP
+	kindFile          = apps.KindFile
+	kindFolder        = apps.KindFolder
+	sourceStartMenu   = apps.SourceStartMenu
+	sourceAppsFolder  = apps.SourceAppsFolder
+	sourceDirect      = apps.SourceDirect
+	sourceEverything  = apps.SourceEverything
 )
 
 var (
@@ -20,6 +23,7 @@ var (
 	mergeStartApps = apps.MergeStartApps
 	prepareEntries = apps.Prepare
 	searchApps     = apps.Search
+	mergeFiles     = apps.MergeFiles
 	directTarget   = apps.Direct
 	cacheFetchedAt = apps.LastFetch
 )

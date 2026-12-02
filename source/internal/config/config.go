@@ -89,20 +89,38 @@ var DefaultSearch = SearchOptions{StartMenu: true, UWP: true, URL: true, Path: t
 // LimitChoices are the result counts the settings offer.
 var LimitChoices = []int{5, 8, 12}
 
+// EverythingOptions keeps the downloaded file search support and how its
+// results appear in the launcher. Everything never outlives WinBox, so there is
+// no setting for keeping it running.
+type EverythingOptions struct {
+	Enabled     bool   `json:"enabled"`
+	External    string `json:"external,omitempty"`
+	Limit       int    `json:"limit"`
+	AllowSyntax bool   `json:"allowSyntax,omitempty"`
+}
+
+// DefaultEverything leaves file search off until the user installs and starts
+// WinBox's own Everything.
+var DefaultEverything = EverythingOptions{Limit: 5}
+
+// FileLimitChoices are the file result counts the settings offer.
+var FileLimitChoices = []int{3, 5, 8}
+
 // Preferences is everything WinBox keeps between launches.
 type Preferences struct {
-	Startup           bool            `json:"startup"`
-	Welcome           bool            `json:"welcome"`
-	Magnifier         bool            `json:"magnifier"`
-	AutoUpdate        bool            `json:"autoUpdate"`
-	HideResultDetails bool            `json:"hideResultDetails,omitempty"`
-	SkippedVersion    string          `json:"skippedVersion"`
-	LastCheck         int64           `json:"lastCheck"`
-	Search            SearchOptions   `json:"search"`
-	AppRefreshSeconds int             `json:"appRefreshSeconds"`
-	AppRefreshHours   int             `json:"appRefreshHours,omitempty"` // Legacy setting, migrated by Load.
-	Features          [2]Feature      `json:"features"`
-	CommandHotkeys    []CommandHotkey `json:"commandHotkeys"`
+	Startup           bool              `json:"startup"`
+	Welcome           bool              `json:"welcome"`
+	Magnifier         bool              `json:"magnifier"`
+	AutoUpdate        bool              `json:"autoUpdate"`
+	HideResultDetails bool              `json:"hideResultDetails,omitempty"`
+	SkippedVersion    string            `json:"skippedVersion"`
+	LastCheck         int64             `json:"lastCheck"`
+	Search            SearchOptions     `json:"search"`
+	Everything        EverythingOptions `json:"everything"`
+	AppRefreshSeconds int               `json:"appRefreshSeconds"`
+	AppRefreshHours   int               `json:"appRefreshHours,omitempty"` // Legacy setting, migrated by Load.
+	Features          [2]Feature        `json:"features"`
+	CommandHotkeys    []CommandHotkey   `json:"commandHotkeys"`
 }
 
 // DefaultFeatures are the shortcuts WinBox ships with.
@@ -111,7 +129,7 @@ var DefaultFeatures = [2]Feature{{Enabled: true, Key: "Alt+Space"}, {Enabled: tr
 // Load reads preferences, falling back to the defaults for a fresh install or
 // an unreadable file.
 func Load(path string) (Preferences, error) {
-	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true, Search: DefaultSearch, AppRefreshSeconds: DefaultAppRefreshSeconds, CommandHotkeys: DefaultCommandHotkeys()}
+	defaults := Preferences{Features: DefaultFeatures, Magnifier: true, AutoUpdate: true, Search: DefaultSearch, Everything: DefaultEverything, AppRefreshSeconds: DefaultAppRefreshSeconds, CommandHotkeys: DefaultCommandHotkeys()}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults, nil
@@ -131,6 +149,7 @@ func Load(path string) (Preferences, error) {
 	// A file written before search sources existed has no search block, so the
 	// defaults above survive the unmarshal. Only a bad count needs repair.
 	value.NormalizeSearch()
+	value.NormalizeEverything()
 	if stored.AppRefreshSeconds == nil && stored.AppRefreshHours != nil {
 		value.AppRefreshSeconds = *stored.AppRefreshHours * 60 * 60
 	}
@@ -157,6 +176,17 @@ func (p *Preferences) NormalizeSearch() {
 		}
 	}
 	p.Search.Limit = DefaultSearch.Limit
+}
+
+// NormalizeEverything repairs a file result count that is not one of the
+// choices.
+func (p *Preferences) NormalizeEverything() {
+	for _, limit := range FileLimitChoices {
+		if p.Everything.Limit == limit {
+			return
+		}
+	}
+	p.Everything.Limit = DefaultEverything.Limit
 }
 
 // SearchEnabled reports whether at least one launcher source is on.

@@ -19,6 +19,7 @@ import (
 const (
 	categoryGeneral  = "general"
 	categoryLauncher = "launcher"
+	categoryFiles    = "files"
 	categoryCapture  = "capture"
 	categoryHotkeys  = "hotkeys"
 	categoryAbout    = "about"
@@ -45,6 +46,15 @@ func (a *application) showSettings() {
 	}
 	a.settings.Show()
 	a.settings.Focus()
+	a.refreshFileSearchIfOpen()
+}
+
+// refreshFileSearchIfOpen updates the cached Everything state when the page
+// that shows it becomes visible. Drawing never starts that work itself.
+func (a *application) refreshFileSearchIfOpen() {
+	if a.settingsState.Category == categoryFiles {
+		a.refreshFileSearchStatus()
+	}
 }
 
 func (a *application) settingsView(c *ui.Context) {
@@ -694,6 +704,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 					}},
 			}},
 		}},
+		{ID: categoryFiles, Title: "文件搜索", Icon: lucide.FileSearch(), Groups: a.fileSettingsGroups(c)},
 		{ID: categoryCapture, Title: "截图贴图", Icon: lucide.Crop(), Groups: []components.SettingsGroup{
 			{ID: "capture", Title: "", Items: []components.SettingsItem{
 				{ID: "enabled", Title: "启用", Description: "按快捷键框选屏幕，复制或贴到窗口上方", Keywords: []string{"启用", "开关"},
@@ -733,6 +744,9 @@ func (a *application) openCategory(id string) {
 	a.settingsState.Query = ""
 	if a.settings != nil {
 		a.settings.Invalidate()
+	}
+	if id == categoryFiles {
+		a.refreshFileSearchStatus()
 	}
 }
 

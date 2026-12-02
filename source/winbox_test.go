@@ -14,6 +14,8 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 
 	"github.com/tiramission/winbox/source/internal/apps"
+	"golang.org/x/sys/windows"
+
 	"github.com/tiramission/winbox/source/internal/config"
 )
 
@@ -269,7 +271,7 @@ func TestSettingsContentFitsWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := application{preferences: p}
-	for _, category := range []string{categoryGeneral, categoryLauncher, categoryCapture, categoryAbout} {
+	for _, category := range []string{categoryGeneral, categoryLauncher, categoryFiles, categoryCapture, categoryAbout} {
 		a.settingsState.Category = category
 		for _, height := range []int{660, 540} {
 			tt := ui.NewTester(a.settingsView, 780, height)
@@ -529,4 +531,190 @@ func itoa(v int64) string {
 		v /= 10
 	}
 	return string(digits)
+}
+
+func TestEverythingOptionsDefaultOffAndSurviveOldFiles(t *testing.T) {
+	dir := t.TempDir()
+	fresh, err := config.Load(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Everything.Enabled || fresh.Everything.Limit != config.DefaultEverything.Limit {
+		t.Fatalf("fresh defaults: %#v", fresh.Everything)
+	}
+	// A file written before file search existed has no everything block.
+	legacy := filepath.Join(dir, "legacy.json")
+	if err := os.WriteFile(legacy, []byte(`{"magnifier":true,"search":{"startMenu":true,"limit":8}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Load(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Everything.Enabled || loaded.Everything.Limit != config.DefaultEverything.Limit {
+		t.Fatalf("legacy file did not keep the file search defaults: %#v", loaded.Everything)
+	}
+	// A saved file result count outside the choices is repaired.
+	custom := loaded
+	custom.Everything = config.EverythingOptions{Enabled: true, Limit: 7, AllowSyntax: true}
+	if err := config.Save(legacy, custom); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := config.Load(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.Everything.Enabled || !reloaded.Everything.AllowSyntax {
+		t.Fatalf("chosen options were dropped: %#v", reloaded.Everything)
+	}
+	if reloaded.Everything.Limit != config.DefaultEverything.Limit {
+		t.Fatalf("invalid file limit not repaired: %d", reloaded.Everything.Limit)
+	}
+}
+
+func TestMergeFilesKeepsAppsFirstAndRespectsLimit(t *testing.T) {
+	apps := []target{{Name: "a", Path: "a"}, {Name: "b", Path: "b"}}
+	files := []target{{Name: "a", Path: "a"}, {Name: "f1", Path: "f1"}, {Name: "f2", Path: "f2"}}
+	got := mergeFiles(apps, files, 3)
+	if len(got) != 3 || got[0].Name != "a" || got[1].Name != "b" || got[2].Name != "f1" {
+		t.Fatalf("merge order: %v", got)
+	}
+	// A path already listed is not repeated, so a folder that is also a direct
+	// path does not fill two rows.
+	if got := mergeFiles(nil, files, 0); len(got) != 3 {
+		t.Fatalf("zero limit should not truncate: %v", got)
+	}
+}
+
+func TestLauncherAppendsFileResultsOnlyForTheCurrentQuery(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+	file := target{Name: "report.txt", Path: `C:\reports\report.txt`, Kind: kindFile, Source: sourceEverything}
+	l := launcher{preferences: &prefs, entries: []target{{Name: "报告", Path: "app"}}, query: "报告", files: []target{file}, fileQuery: "报告"}
+	l.list.Selected = &l.selected
+	l.applyFilter()
+	if len(l.results) != 2 || l.results[1].Source != sourceEverything {
+		t.Fatalf("file results were not appended: %v", l.results)
+	}
+	// Results for another query never appear behind a newer query.
+	l.query = "报表"
+	l.applyFilter()
+	if len(l.results) != 0 {
+		t.Fatalf("stale file results leaked into a new query: %v", l.results)
+	}
+	l.files, l.fileQuery = []target{file}, "报表"
+	l.applyFilter()
+	if len(l.results) != 1 || l.results[0].Path != file.Path {
+		t.Fatalf("matching file results missing: %v", l.results)
+	}
+}
+
+func TestLauncherShiftEnterRevealsInsteadOfOpening(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+	l := launcher{preferences: &prefs, query: "report", lastQuery: "report", focus: true}
+	l.list.Selected = &l.selected
+	l.results = []target{{Name: "report.txt", Path: `C:\reports\report.txt`, Kind: kindFile, Source: sourceEverything}}
+
+	originalOpen, originalReveal := openLauncherTarget, revealLauncherTarget
+	defer func() { openLauncherTarget, revealLauncherTarget = originalOpen, originalReveal }()
+	var opened, revealed []string
+	openLauncherTarget = func(_ windows.Handle, path string) error {
+		opened = append(opened, path)
+		return nil
+	}
+	revealLauncherTarget = func(path string) error {
+		revealed = append(revealed, path)
+		return nil
+	}
+
+	tt := ui.NewTester(l.view, 580, 354)
+	tt.Key(ui.Shift, ui.KeyEnter)
+	if len(revealed) != 1 || revealed[0] != `C:\reports\report.txt` {
+		t.Fatalf("Shift+Enter did not reveal: revealed=%v opened=%v", revealed, opened)
+	}
+	if len(opened) != 0 {
+		t.Fatalf("Shift+Enter also opened the result: %v", opened)
+	}
+}
+
+func TestEverythingHostArgs(t *testing.T) {
+	cases := []struct {
+		args    []string
+		pid     uint32
+		program string
+		dir     string
+		ok      bool
+	}{
+		{[]string{"--everything-host", "4321"}, 4321, "", "", true},
+		{[]string{"--settings", "--everything-host", "128"}, 128, "", "", true},
+		{[]string{"--everything-host", "128", "--everything-program", `C:\Tools\Everything.exe`, "--everything-dir", `C:\Data\everything`}, 128, `C:\Tools\Everything.exe`, `C:\Data\everything`, true},
+		{[]string{"--everything-host"}, 0, "", "", false},
+		{[]string{"--everything-host", "abc"}, 0, "", "", false},
+		{[]string{"--quick"}, 0, "", "", false},
+	}
+	for _, c := range cases {
+		pid, program, dir, ok := everythingHostArgs(c.args)
+		if pid != c.pid || ok != c.ok || program != c.program || dir != c.dir {
+			t.Errorf("everythingHostArgs(%v) = %d, %q, %q, %v; want %d, %q, %q, %v", c.args, pid, program, dir, ok, c.pid, c.program, c.dir, c.ok)
+		}
+	}
+}
+
+func TestLauncherPlainEnterStillOpens(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+	l := launcher{preferences: &prefs, query: "report", lastQuery: "report", focus: true}
+	l.list.Selected = &l.selected
+	l.results = []target{{Name: "report.txt", Path: `C:\reports\report.txt`, Kind: kindFile, Source: sourceEverything}}
+
+	originalOpen, originalReveal := openLauncherTarget, revealLauncherTarget
+	defer func() { openLauncherTarget, revealLauncherTarget = originalOpen, originalReveal }()
+	var opened, revealed int
+	openLauncherTarget = func(_ windows.Handle, _ string) error { opened++; return nil }
+	revealLauncherTarget = func(string) error { revealed++; return nil }
+
+	tt := ui.NewTester(l.view, 580, 354)
+	tt.Key(0, ui.KeyEnter)
+	if opened != 1 || revealed != 0 {
+		t.Fatalf("Enter opened=%d revealed=%d, want one open", opened, revealed)
+	}
+}
+
+func TestLauncherCtrlEnterCopiesThePath(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+	l := launcher{preferences: &prefs, query: "report", lastQuery: "report", focus: true}
+	l.list.Selected = &l.selected
+	l.results = []target{{Name: "report.txt", Path: `C:\reports\report.txt`, Kind: kindFile, Source: sourceEverything}}
+
+	originalCopy := copyLauncherText
+	defer func() { copyLauncherText = originalCopy }()
+	var copied []string
+	copyLauncherText = func(text string) error {
+		copied = append(copied, text)
+		return nil
+	}
+
+	tt := ui.NewTester(l.view, 580, 354)
+	tt.Key(ui.Ctrl, ui.KeyEnter)
+	if len(copied) != 1 || copied[0] != `C:\reports\report.txt` {
+		t.Fatalf("Ctrl+Enter copied %v", copied)
+	}
+}
+
+func TestFileSearchPageShowsItsRows(t *testing.T) {
+	p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := application{preferences: p}
+	a.settingsState.Category = categoryFiles
+	tt := ui.NewTester(a.settingsView, 780, 660)
+	tt.Frame()
+	for _, title := range []string{"启用文件搜索", "运行状态", "Everything", "ES 命令行", "检查新版本", "程序位置", "运行方式", "文件结果条数", "允许 Everything 语法"} {
+		if !tt.HasText(title) {
+			t.Errorf("file search page is missing %q", title)
+		}
+	}
+	// Everything never outlives WinBox, so the page must not offer to keep it.
+	if tt.HasText("保留 Everything") {
+		t.Error("the page still offers to keep Everything running after WinBox exits")
+	}
 }

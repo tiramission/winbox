@@ -23,11 +23,14 @@ const (
 	KindURL               = "url"
 	KindPath              = "path"
 	KindUWP               = "uwp"
+	KindFile              = "file"
+	KindFolder            = "folder"
 	KindTraditional       = KindApp
 	KindPackaged          = KindUWP
 	SourceStartMenu       = "start_menu"
 	SourceAppsFolder      = "apps_folder"
 	SourceDirect          = "direct"
+	SourceEverything      = "everything"
 	startAppsCacheVersion = 3
 )
 
@@ -414,6 +417,32 @@ func Search(entries []Target, query string, history map[string]int64, useHistory
 	results := make([]Target, 0, len(matches))
 	for _, match := range matches {
 		results = append(results, match.item)
+	}
+	return results
+}
+
+// MergeFiles appends file results after the application results, filling the
+// remaining room up to limit. A limit below one means no limit. Paths already
+// in the list are skipped, so a folder that is also a direct path is not shown
+// twice.
+func MergeFiles(results, files []Target, limit int) []Target {
+	if len(files) == 0 {
+		return results
+	}
+	seen := make(map[string]bool, len(results))
+	for _, item := range results {
+		seen[strings.ToLower(item.Path)] = true
+	}
+	for _, item := range files {
+		if limit > 0 && len(results) >= limit {
+			break
+		}
+		key := strings.ToLower(item.Path)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		results = append(results, item)
 	}
 	return results
 }
