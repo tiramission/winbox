@@ -727,8 +727,8 @@ func TestEverythingCommandMatching(t *testing.T) {
 		"ev":         true,
 		"es":         true,
 		"e":          false,
-		"文件搜索":      true,
-		"文件搜":       true,
+		"文件搜索":       true,
+		"文件搜":        true,
 		"文件":         false,
 		"ex":         false,
 		"esx":        false,
@@ -888,5 +888,38 @@ func TestLauncherFooterHasNoSettingsButton(t *testing.T) {
 	tt := ui.NewTester(l.view, 580, 354)
 	if err := tt.Click("打开 WinBox 设置"); err == nil {
 		t.Fatal("the footer still shows a settings button")
+	}
+}
+
+func TestLauncherFooterHintsAreUnique(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.EverythingOptions{Enabled: true, Limit: 5}}
+	l := launcher{
+		preferences: &prefs,
+		query:       "备份", lastQuery: "备份", focus: true,
+		files:     []target{{Name: "22H2磁盘备份", Path: `D:\资源\备份\22H2磁盘备份`, Kind: kindFolder, Source: sourceEverything}},
+		results:   []target{{Name: "22H2磁盘备份", Path: `D:\资源\备份\22H2磁盘备份`, Kind: kindFolder, Source: sourceEverything}},
+		fileQuery: "备份",
+	}
+
+	l.list.Selected = &l.selected
+	count := func(tt *ui.Tester, text string) int {
+		n := 0
+		for _, info := range tt.AccessAll() {
+			if info.Name == text {
+				n++
+			}
+		}
+		return n
+	}
+	tt := ui.NewTester(l.view, 580, 354)
+	tt.Frame()
+	if n := count(tt, "定位"); n != 1 {
+		t.Errorf("Shift+Enter hint appears %d times, want once", n)
+	}
+	if n := count(tt, "Ctrl+D"); n != 0 {
+		t.Errorf("Ctrl+D hint appears %d times alongside 定位, want none", n)
+	}
+	if n := count(tt, "清空"); n != 1 {
+		t.Errorf("Esc hint appears %d times, want once", n)
 	}
 }

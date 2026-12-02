@@ -1111,17 +1111,14 @@ func (l *launcher) view(c *ui.Context) {
 			ui.Spacer(c)
 			l.hint(c, "↑↓", "选择")
 			l.hint(c, "Enter", "打开")
-			// With a file result on screen Shift+Enter explains itself better
-			// than the details toggle, which still works.
 			fileResult := l.hasFileResult()
-			if fileResult {
-				l.hint(c, "Shift+Enter", "定位")
-			}
 			if l.query != "" {
 				l.hint(c, "Esc", "清空")
 			} else {
 				l.hint(c, "Esc", "关闭")
 			}
+			// With a file result on screen Shift+Enter explains itself better
+			// than the details toggle, which still works.
 			if fileResult {
 				l.hint(c, "Shift+Enter", "定位")
 			} else {
