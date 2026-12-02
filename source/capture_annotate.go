@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/egoist/mygo/ui"
+
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // annotateTool is one drawing mode of the selection's annotation bar.
@@ -47,8 +47,8 @@ var annotateStrokes = []struct {
 	fontSize int
 }{
 	{2, 16},
-	{4, 21},
-	{6, 27},
+	{3, 20},
+	{4, 25},
 }
 
 // annotation is one committed drawing operation, stored in the screen
@@ -61,8 +61,12 @@ type annotation struct {
 	text   string
 	// bitmap carries the rasterized glyphs of a text annotation.
 	bitmap *image.RGBA
-	// picture caches the UI bitmap of a text annotation for the live overlay.
+	// picture caches the UI bitmap of the annotation's artwork for the live
+	// overlay.
 	picture *ui.Bitmap
+	// flat is the rendered artwork; flatOrigin places it on screen.
+	flat       *image.RGBA
+	flatOrigin image.Point
 	// mosaicCache keeps the averaged color of each touched block, computed
 	// once from the base pixels.
 	mosaicCache map[image.Point]color.RGBA
@@ -97,6 +101,25 @@ func (t annotateTool) label() string {
 		return "马赛克"
 	}
 	return "无"
+}
+
+// hotkey returns the keyboard shortcut that picks the tool.
+func (t annotateTool) hotkey() string {
+	switch t {
+	case toolRect:
+		return "R"
+	case toolEllipse:
+		return "E"
+	case toolArrow:
+		return "A"
+	case toolPen:
+		return "P"
+	case toolText:
+		return "T"
+	case toolMosaic:
+		return "M"
+	}
+	return ""
 }
 
 // --- text rasterization -----------------------------------------------------
@@ -187,29 +210,48 @@ func rasterizeText(text string, size int, col color.RGBA) *image.RGBA {
 	return img
 }
 
-// --- drawing primitives on a region-local image ------------------------------
+// --- drawing primitives with coverage anti-aliasing ---------------------------
+//
+// Strokes stamp circles whose coverage is computed per pixel, so diagonal and
+// curved edges get a one-pixel feather instead of staircase steps. The same
+// primitives render the live draft and the flattened output.
 
 func fillCircle(dst *image.RGBA, cx, cy, radius float64, col color.RGBA) {
 	if radius < 0.5 {
 		radius = 0.5
 	}
-	for y := int(math.Floor(cy - radius)); y <= int(math.Ceil(cy+radius)); y++ {
-		for x := int(math.Floor(cx - radius)); x <= int(math.Ceil(cx+radius)); x++ {
-			if x < dst.Rect.Min.X || x >= dst.Rect.Max.X || y < dst.Rect.Min.Y || y >= dst.Rect.Max.Y {
+	minX := int(math.Floor(cx - radius - 1))
+	maxX := int(math.Ceil(cx + radius + 1))
+	minY := int(math.Floor(cy - radius - 1))
+	maxY := int(math.Ceil(cy + radius + 1))
+	for y := minY; y <= maxY; y++ {
+		if y < dst.Rect.Min.Y || y >= dst.Rect.Max.Y {
+			continue
+		}
+		dy := float64(y) + 0.5 - cy
+		for x := minX; x <= maxX; x++ {
+			if x < dst.Rect.Min.X || x >= dst.Rect.Max.X {
 				continue
 			}
-			dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy
-			if dx*dx+dy*dy <= radius*radius {
-				blendPixel(dst, x, y, col)
+			dx := float64(x) + 0.5 - cx
+			d := math.Sqrt(dx*dx + dy*dy)
+			cov := radius + 0.5 - d
+			if cov <= 0 {
+				continue
 			}
+			if cov > 1 {
+				cov = 1
+			}
+			blendPixel(dst, x, y, col, float64(col.A)*cov)
 		}
 	}
 }
 
-// thickLine strokes a segment with round caps by stamping circles along it.
+// thickLine strokes a segment with round caps by stamping a circle at every
+// pixel along it, so even a thin stroke stays continuous.
 func thickLine(dst *image.RGBA, a, b image.Point, radius float64, col color.RGBA) {
 	length := math.Hypot(float64(b.X-a.X), float64(b.Y-a.Y))
-	steps := int(length/2) + 1
+	steps := int(length) + 1
 	for i := 0; i <= steps; i++ {
 		t := float64(i) / float64(steps)
 		x := float64(a.X) + (float64(b.X-a.X))*t
@@ -222,77 +264,129 @@ func fillRectPixels(dst *image.RGBA, r image.Rectangle, col color.RGBA) {
 	r = r.Intersect(dst.Rect)
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			blendPixel(dst, x, y, col)
+			blendPixel(dst, x, y, col, float64(col.A))
 		}
 	}
 }
 
-func blendPixel(dst *image.RGBA, x, y int, col color.RGBA) {
+// blendPixel composites col over dst with an effective alpha in [0, 255].
+func blendPixel(dst *image.RGBA, x, y int, col color.RGBA, alpha float64) {
 	i := dst.PixOffset(x, y)
-	srcA := uint32(col.A)
-	if srcA == 255 {
+	srcA := alpha
+	if srcA <= 0 {
+		return
+	}
+	if srcA >= 255 {
 		dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = col.R, col.G, col.B, 255
 		return
 	}
 	dstA := uint32(dst.Pix[i+3])
-	outA := srcA + dstA*(255-srcA)/255
+	a := uint32(srcA)
+	outA := a + dstA*(255-a)/255
 	if outA == 0 {
 		dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = 0, 0, 0, 0
 		return
 	}
 	channels := []byte{col.R, col.G, col.B}
 	for c, ch := range channels {
-		src := uint32(ch) * srcA
-		back := uint32(dst.Pix[i+c]) * dstA * (255 - srcA) / 255
+		src := uint32(ch) * a
+		back := uint32(dst.Pix[i+c]) * dstA * (255 - a) / 255
 		dst.Pix[i+c] = byte((src + back) / outA)
 	}
 	dst.Pix[i+3] = byte(outA)
 }
 
-// --- annotation rendering ----------------------------------------------------
+// --- annotation artwork -------------------------------------------------------
+//
+// Every committed annotation renders its own artwork once, into a bitmap that
+// covers its bounding box plus the stroke margin. The live overlay and the
+// flattened output draw that same bitmap, so what you see is what you get.
 
-// drawAnnotation renders one annotation onto a region-local image. The base is
-// the flattened capture without annotations, which mosaic blocks sample from.
-func drawAnnotation(dst *image.RGBA, a *annotation, base *image.RGBA) {
-	offset := dst.Rect.Min
-	half := float64(a.width) / 2
+func (a *annotation) bounds() image.Rectangle {
+	r := image.Rectangle{Min: a.points[0], Max: a.points[0]}
+	for _, p := range a.points[1:] {
+		r = image.Rectangle{
+			Min: image.Pt(min(r.Min.X, p.X), min(r.Min.Y, p.Y)),
+			Max: image.Pt(max(r.Max.X, p.X), max(r.Max.Y, p.Y)),
+		}
+	}
+	return r
+}
+
+func (a *annotation) margin() int {
+	margin := int(a.width)*2 + 8
+	if a.tool == toolMosaic {
+		margin = int(mosaicBrush(a.width)) + mosaicBlock + 4
+	}
+	return margin
+}
+
+// artwork renders (and caches) the annotation into its own bitmap. sample
+// answers the average color of a mosaic block in screen coordinates.
+func (a *annotation) artwork(sample func(block image.Point) color.RGBA) *image.RGBA {
+	if a.flat != nil {
+		return a.flat
+	}
+	bounds := a.bounds()
+	margin := a.margin()
+	size := bounds.Size().Add(image.Pt(margin*2, margin*2))
+	img := image.NewRGBA(image.Rectangle{Max: size})
+	offset := bounds.Min.Sub(image.Pt(margin, margin))
 	local := func(p image.Point) image.Point { return p.Sub(offset) }
+	half := float64(a.width) / 2
 	switch a.tool {
 	case toolRect:
 		r := image.Rectangle{Min: local(a.points[0]), Max: local(a.points[1])}
 		normalizeRect(&r)
 		w := int(a.width)
-		fillRectPixels(dst, image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+w), a.color)
-		fillRectPixels(dst, image.Rect(r.Min.X, r.Max.Y-w, r.Max.X, r.Max.Y), a.color)
-		fillRectPixels(dst, image.Rect(r.Min.X, r.Min.Y+w, r.Min.X+w, r.Max.Y-w), a.color)
-		fillRectPixels(dst, image.Rect(r.Max.X-w, r.Min.Y+w, r.Max.X, r.Max.Y-w), a.color)
+		fillRectPixels(img, image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+w), a.color)
+		fillRectPixels(img, image.Rect(r.Min.X, r.Max.Y-w, r.Max.X, r.Max.Y), a.color)
+		fillRectPixels(img, image.Rect(r.Min.X, r.Min.Y+w, r.Min.X+w, r.Max.Y-w), a.color)
+		fillRectPixels(img, image.Rect(r.Max.X-w, r.Min.Y+w, r.Max.X, r.Max.Y-w), a.color)
 	case toolEllipse:
-		drawEllipseOutline(dst, local(a.points[0]), local(a.points[1]), a.width, a.color)
+		drawEllipseOutline(img, local(a.points[0]), local(a.points[1]), a.width, a.color)
 	case toolArrow:
-		drawArrow(dst, local(a.points[0]), local(a.points[1]), a.width, a.color)
+		drawArrow(img, local(a.points[0]), local(a.points[1]), a.width, a.color)
 	case toolPen:
 		points := make([]image.Point, 0, len(a.points))
 		for _, p := range a.points {
 			points = append(points, local(p))
 		}
-		drawPen(dst, points, half, a.color)
+		drawPen(img, points, half, a.color)
 	case toolText:
 		if a.bitmap != nil {
 			at := local(a.points[0])
-			draw.Draw(dst, image.Rect(at.X, at.Y, at.X+a.bitmap.Rect.Dx(), at.Y+a.bitmap.Rect.Dy()), a.bitmap, image.Point{}, draw.Over)
+			draw.Draw(img, image.Rect(at.X, at.Y, at.X+a.bitmap.Rect.Dx(), at.Y+a.bitmap.Rect.Dy()), a.bitmap, image.Point{}, draw.Over)
 		}
 	case toolMosaic:
-		drawMosaic(dst, a, base, offset)
+		a.mosaicCache = map[image.Point]color.RGBA{}
+		radius := mosaicBrush(a.width)
+		touched := map[image.Point]bool{}
+		for _, pt := range a.points {
+			bx, by := pt.X/mosaicBlock, pt.Y/mosaicBlock
+			r := int(math.Ceil(radius / mosaicBlock))
+			for dy := -r; dy <= r; dy++ {
+				for dx := -r; dx <= r; dx++ {
+					key := image.Point{X: (bx + dx) * mosaicBlock, Y: (by + dy) * mosaicBlock}
+					centre := image.Pt(key.X+mosaicBlock/2, key.Y+mosaicBlock/2)
+					if math.Hypot(float64(centre.X-pt.X), float64(centre.Y-pt.Y)) <= radius {
+						touched[key] = true
+					}
+				}
+			}
+		}
+		for key := range touched {
+			col, ok := a.mosaicCache[key]
+			if !ok {
+				col = sample(key)
+				a.mosaicCache[key] = col
+			}
+			fillRectPixels(img, image.Rect(key.X-offset.X, key.Y-offset.Y, key.X-offset.X+mosaicBlock, key.Y-offset.Y+mosaicBlock), col)
+		}
 	}
-}
-
-func drawRectOutlinePixels(dst *image.RGBA, r image.Rectangle, width float32, col color.RGBA) {
-	normalizeRect(&r)
-	w := int(width)
-	fillRectPixels(dst, image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+w), col)
-	fillRectPixels(dst, image.Rect(r.Min.X, r.Max.Y-w, r.Max.X, r.Max.Y), col)
-	fillRectPixels(dst, image.Rect(r.Min.X, r.Min.Y+w, r.Min.X+w, r.Max.Y-w), col)
-	fillRectPixels(dst, image.Rect(r.Max.X-w, r.Min.Y+w, r.Max.X, r.Max.Y-w), col)
+	a.flatOrigin = offset
+	a.flat = img
+	return img
 }
 
 func drawEllipseOutline(dst *image.RGBA, a, b image.Point, width float32, col color.RGBA) {
@@ -305,7 +399,9 @@ func drawEllipseOutline(dst *image.RGBA, a, b image.Point, width float32, col co
 	if rx < 1 || ry < 1 {
 		return
 	}
-	segments := int(math.Pi*math.Hypot(rx, ry)/3) + 16
+	// Sample roughly every pixel of the perimeter so the curve stays smooth.
+	perimeter := math.Pi * (3*(rx+ry) - math.Sqrt((3*rx+ry)*(rx+3*ry)))
+	segments := int(perimeter) + 12
 	half := float64(width) / 2
 	prev := image.Pt(int(cx+rx), int(cy))
 	for i := 1; i <= segments; i++ {
@@ -331,9 +427,8 @@ func drawArrow(dst *image.RGBA, from, to image.Point, width float32, col color.R
 	// The head is a chevron: two segments going back from the tip.
 	angle := math.Atan2(float64(to.Y-from.Y), float64(to.X-from.X))
 	length := 12 + float64(width)*2
-	spread := 0.45
 	for _, side := range []float64{-1, 1} {
-		dir := angle + math.Pi + side*spread
+		dir := angle + math.Pi + side*0.45
 		back := image.Pt(int(float64(to.X)+length*math.Cos(dir)), int(float64(to.Y)+length*math.Sin(dir)))
 		thickLine(dst, to, back, half+1, col)
 	}
@@ -341,43 +436,10 @@ func drawArrow(dst *image.RGBA, from, to image.Point, width float32, col color.R
 
 const mosaicBlock = 10
 
-// drawMosaic fills every block the stroke touches with the average color of
-// that block in the base image. Averages are cached on the annotation, so
-// repeated renders do not re-read the pixels.
-func drawMosaic(dst *image.RGBA, a *annotation, base *image.RGBA, offset image.Point) {
-	if a.mosaicCache == nil {
-		a.mosaicCache = map[image.Point]color.RGBA{}
-	}
-	radius := mosaicBrush(a.width)
-	touched := map[image.Point]bool{}
-	for _, pt := range a.points {
-		p := pt.Sub(offset)
-		bx, by := p.X/mosaicBlock, p.Y/mosaicBlock
-		r := int(math.Ceil(radius / mosaicBlock))
-		for dy := -r; dy <= r; dy++ {
-			for dx := -r; dx <= r; dx++ {
-				centre := image.Pt((bx+dx)*mosaicBlock+mosaicBlock/2, (by+dy)*mosaicBlock+mosaicBlock/2)
-				if math.Hypot(float64(centre.X-p.X), float64(centre.Y-p.Y)) <= radius {
-					touched[image.Pt((bx+dx)*mosaicBlock, (by+dy)*mosaicBlock)] = true
-				}
-			}
-		}
-	}
-	for key := range touched {
-		col, ok := a.mosaicCache[key]
-		if !ok {
-			col = averageColor(base, image.Rect(key.X, key.Y, key.X+mosaicBlock, key.Y+mosaicBlock))
-			a.mosaicCache[key] = col
-		}
-		fillRectPixels(dst, image.Rect(key.X, key.Y, key.X+mosaicBlock, key.Y+mosaicBlock), col)
-	}
-}
-
 func mosaicBrush(width float32) float64 {
-	return 14 + float64(width)*3
+	return 8 + float64(width)*3
 }
 
-// averageColor blends the block of the base image the rectangle covers.
 func averageColor(base *image.RGBA, r image.Rectangle) color.RGBA {
 	r = r.Intersect(base.Rect)
 	var sr, sg, sb, sa uint64
@@ -410,83 +472,14 @@ func normalizeRect(r *image.Rectangle) {
 func flatten(region image.Rectangle, frames []screenFrame, annotations []annotation) *image.RGBA {
 	base := cropFrames(region, frames)
 	for i := range annotations {
-		drawAnnotation(base, &annotations[i], base)
+		a := &annotations[i]
+		sample := func(block image.Point) color.RGBA {
+			local := image.Rect(block.X-region.Min.X, block.Y-region.Min.Y, block.X-region.Min.X+mosaicBlock, block.Y-region.Min.Y+mosaicBlock)
+			return averageColor(base, local)
+		}
+		a.artwork(sample)
+		at := a.flatOrigin.Sub(region.Min)
+		draw.Draw(base, image.Rect(at.X, at.Y, at.X+a.flat.Rect.Dx(), at.Y+a.flat.Rect.Dy()), a.flat, image.Point{}, draw.Over)
 	}
 	return base
 }
-
-// --- capture state machine ----------------------------------------------------
-
-// toolbarWidth is the fixed width of the two-row action bar.
-const toolbarWidth = 436
-
-// pickTool selects or toggles an annotation tool and clears any draft.
-func (c *capture) pickTool(s *selection, tool annotateTool) {
-	if s.text != nil {
-		s.text = nil
-	}
-	if s.tool == tool {
-		s.tool = toolNone
-	} else {
-		s.tool = tool
-		s.draft = nil
-	}
-	c.invalidateCapture(s)
-}
-
-func (c *capture) cycleColor(s *selection) {
-	s.color = (s.color + 1) % len(annotateColors)
-	c.invalidateCapture(s)
-}
-
-func (c *capture) pickStroke(s *selection, index int) {
-	if index < 0 || index >= len(annotateStrokes) {
-		return
-	}
-	s.stroke = index
-	c.invalidateCapture(s)
-}
-
-func (c *capture) undoAnnotation(s *selection) {
-	if len(s.annotations) == 0 {
-		return
-	}
-	last := s.annotations[len(s.annotations)-1]
-	s.annotations = s.annotations[:len(s.annotations)-1]
-	s.redo = append(s.redo, last)
-	c.invalidateCapture(s)
-}
-
-func (c *capture) redoAnnotation(s *selection) {
-	if len(s.redo) == 0 {
-		return
-	}
-	last := s.redo[len(s.redo)-1]
-	s.redo = s.redo[:len(s.redo)-1]
-	s.annotations = append(s.annotations, last)
-	c.invalidateCapture(s)
-}
-
-// escapeCapture is the single Esc handler: first it backs out of whatever
-// annotation state is active, then it closes the selection.
-func (c *capture) escapeCapture(s *selection) {
-	switch {
-	case s.delay != nil:
-		s.delay = nil
-		c.invalidateCapture(s)
-	case s.text != nil:
-		s.text = nil
-		c.invalidateCapture(s)
-	case s.draft != nil:
-		s.draft = nil
-		s.tool = toolNone
-		c.invalidateCapture(s)
-	case s.tool != toolNone:
-		s.tool = toolNone
-		c.invalidateCapture(s)
-	default:
-		c.closeSelection()
-	}
-}
-
-// captureMonitor makes the monitor under the cursor the whole selection.
