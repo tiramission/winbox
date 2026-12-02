@@ -218,7 +218,9 @@ func (a *application) runAction(action string) {
 
 func (a *application) start() error {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{ID: "startup", Type: "checkbox", Label: "开机启动", Click: func(*mygo.MenuItem, *mygo.Window) { a.updateStartup(!a.preferences.Startup) }},
+		// 开机启动用普通项 + 右侧徽标表示勾选状态，而不是系统复选框——Windows
+		// 把复选标记画在标签左侧，与其他项的文字不对齐。
+		{ID: "startup", Label: "开机启动", BadgeAlign: mygo.BadgeAlignRight, Click: func(*mygo.MenuItem, *mygo.Window) { a.updateStartup(!a.preferences.Startup) }},
 		{Type: "separator"},
 		{ID: "settings", Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
 		{ID: "pins", Label: "贴图", Submenu: []*mygo.MenuItem{
@@ -354,7 +356,12 @@ func (a *application) syncTray() {
 	a.tray.SetToolTip(a.trayTip())
 	items := a.trayMenu
 	if items.startup != nil {
-		items.startup.SetChecked(a.preferences.Startup)
+		if a.preferences.Startup {
+			items.startup.SetBadge("✓")
+			items.startup.SetBadgeShape(mygo.BadgeShapeRounded)
+		} else {
+			items.startup.SetBadge("")
+		}
 	}
 	if items.check != nil {
 		busy := a.update.phase == updateChecking || a.update.phase == updateDownloading
