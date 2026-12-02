@@ -89,6 +89,7 @@ func TestLiveHostAndQuery(t *testing.T) {
 	}
 	cancel()
 
+	stopping := time.Now()
 	if err := os.WriteFile(filepath.Join(dir, stopRequest), []byte("stop"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,8 @@ func TestLiveHostAndQuery(t *testing.T) {
 		if err != nil {
 			t.Fatalf("host: %v", err)
 		}
-	case <-time.After(20 * time.Second):
+		t.Logf("host finished %s after the stop request", time.Since(stopping).Round(time.Millisecond))
+	case <-time.After(10 * time.Second):
 		t.Fatal("the host did not finish after a stop request")
 	}
 	if instanceRunning(context.Background(), filepath.Join(dir, "es.exe")) {

@@ -144,7 +144,7 @@ func runHost(dir string, parentPID uint32, program string) error {
 		handles = append(handles, child)
 	}
 	for {
-		event, waitErr := windows.WaitForMultipleObjects(handles, false, 300)
+		event, waitErr := windows.WaitForMultipleObjects(handles, false, 150)
 		switch {
 		case waitErr == nil && event == windows.WAIT_OBJECT_0:
 			// WinBox is gone.
@@ -168,17 +168,23 @@ func runHost(dir string, parentPID uint32, program string) error {
 // stopEverything asks the instance to exit and terminates it if it does not
 // answer. Everything can hang while the database is busy, so this never waits
 // without a bound.
+// stopEverything asks the instance to exit and waits for it, terminating only a
+// process that hangs. Everything 1.4.1.1032 never returns from "-exit -wait"
+// and leaves the instance running, so the wait is done on the process handle
+// instead.
 func stopEverything(program, dir string, child windows.Handle) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "-instance", Instance, "-exit", "-wait")
+	cmd := exec.CommandContext(ctx, program, "-instance", Instance, "-exit")
 	cmd.Dir = dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: hiddenWindow}
 	_ = cmd.Run()
 	if child == 0 {
 		return nil
 	}
-	event, err := windows.WaitForSingleObject(child, 1500)
+	// A normal exit saves the database and closes within a few hundred
+	// milliseconds; this bound only covers a hung process.
+	event, err := windows.WaitForSingleObject(child, 3000)
 	if err == nil && event == waitTimeout {
 		_ = windows.TerminateProcess(child, 1)
 	}
