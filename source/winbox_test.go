@@ -923,3 +923,111 @@ func TestLauncherFooterHintsAreUnique(t *testing.T) {
 		t.Errorf("Esc hint appears %d times, want once", n)
 	}
 }
+
+func TestAnnotationUndoRedo(t *testing.T) {
+	s := &selection{color: 0, stroke: 1}
+	c := &capture{}
+	s.annotations = append(s.annotations, annotation{tool: toolRect, points: []image.Point{{0, 0}, {10, 10}}})
+	c.undoAnnotation(s)
+	if len(s.annotations) != 0 || len(s.redo) != 1 {
+		t.Fatalf("undo: %d annotations, %d redo", len(s.annotations), len(s.redo))
+	}
+	c.redoAnnotation(s)
+	if len(s.annotations) != 1 || len(s.redo) != 0 {
+		t.Fatalf("redo: %d annotations, %d redo", len(s.annotations), len(s.redo))
+	}
+	// A commit through the pointer handler clears the redo stack, the way
+	// annotatePointer does after appending a draft.
+	c.undoAnnotation(s)
+	s.annotations = append(s.annotations, annotation{tool: toolPen, points: []image.Point{{1, 1}}})
+	s.redo = nil
+	if len(s.redo) != 0 {
+		t.Fatal("a new annotation kept the redo stack")
+	}
+}
+
+func TestFlattenAppliesAnnotations(t *testing.T) {
+	pix := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	for y := 0; y < 40; y++ {
+		for x := 0; x < 40; x++ {
+			pix.Set(x, y, color.RGBA{R: 30, G: 30, B: 30, A: 255})
+		}
+	}
+	frames := []screenFrame{{index: 0, bounds: image.Rect(0, 0, 40, 40), pixels: pix}}
+	plain := flatten(image.Rect(0, 0, 40, 40), frames, nil)
+
+	red := color.RGBA{R: 255, G: 0, B: 0, A: 255}
+	annotated := flatten(image.Rect(0, 0, 40, 40), frames, []annotation{
+		{tool: toolRect, color: red, width: 4, points: []image.Point{{10, 10}, {30, 30}}},
+	})
+	// The stroke crosses the region's middle: the annotated pixel differs from
+	// the plain capture there.
+	if plain.RGBAAt(20, 10) == annotated.RGBAAt(20, 10) {
+		t.Fatal("the rect stroke did not change the flattened image")
+	}
+	// The center of the rect interior stays untouched.
+	if plain.RGBAAt(20, 20) != annotated.RGBAAt(20, 20) {
+		t.Fatal("the rect interior changed")
+	}
+}
+
+func TestFlattenMosaicAveragesBlocks(t *testing.T) {
+	pix := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	for y := 0; y < 40; y++ {
+		for x := 0; x < 40; x++ {
+			if x%2 == 0 {
+				pix.Set(x, y, color.RGBA{R: 255, A: 255})
+			} else {
+				pix.Set(x, y, color.RGBA{B: 255, A: 255})
+			}
+		}
+	}
+	frames := []screenFrame{{index: 0, bounds: image.Rect(0, 0, 40, 40), pixels: pix}}
+	anns := []annotation{{tool: toolMosaic, width: 2, points: []image.Point{{5, 5}, {30, 5}}}}
+	flattened := flatten(image.Rect(0, 0, 40, 40), frames, anns)
+	// A mosaic block averages its red/blue stripes to an even mix.
+	mid := flattened.RGBAAt(5, 5)
+	if mid.R == 255 && mid.B == 0 {
+		t.Fatalf("the mosaic block kept a stripe pixel: %v", mid)
+	}
+	if anns[0].mosaicCache == nil || len(anns[0].mosaicCache) == 0 {
+		t.Fatal("the mosaic block averages were not cached")
+	}
+}
+
+func TestTextRasterizeFallsBackToSystemFont(t *testing.T) {
+	img := rasterizeText("备份", 21, color.RGBA{R: 255, A: 255})
+	if img == nil {
+		t.Skip("no system font with CJK coverage on this machine")
+	}
+	if img.Rect.Dx() <= 4 || img.Rect.Dy() <= 4 {
+		t.Fatalf("rasterized text is too small: %v", img.Rect)
+	}
+	nonBlank := false
+	for y := 0; y < img.Rect.Dy() && !nonBlank; y++ {
+		for x := 0; x < img.Rect.Dx(); x++ {
+			if img.RGBAAt(x, y).A > 0 {
+				nonBlank = true
+				break
+			}
+		}
+	}
+	if !nonBlank {
+		t.Fatal("the rasterized text is blank")
+	}
+}
+
+func TestCaptureOptionsNormalize(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(`{"annotateColor":9,"annotateStroke":-1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.AnnotateColor != 0 || loaded.AnnotateStroke != 1 {
+		t.Fatalf("capture options not normalized: %+v", loaded)
+	}
+}

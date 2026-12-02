@@ -113,6 +113,9 @@ type Preferences struct {
 	Magnifier         bool              `json:"magnifier"`
 	AutoUpdate        bool              `json:"autoUpdate"`
 	HideResultDetails bool              `json:"hideResultDetails,omitempty"`
+	AnnotateColor     int               `json:"annotateColor"`
+	AnnotateStroke    int               `json:"annotateStroke"`
+	PinKeepZoom       bool              `json:"pinKeepZoom,omitempty"`
 	SkippedVersion    string            `json:"skippedVersion"`
 	LastCheck         int64             `json:"lastCheck"`
 	Search            SearchOptions     `json:"search"`
@@ -150,6 +153,12 @@ func Load(path string) (Preferences, error) {
 	// defaults above survive the unmarshal. Only a bad count needs repair.
 	value.NormalizeSearch()
 	value.NormalizeEverything()
+	if value.AnnotateColor < 0 || value.AnnotateColor > 3 {
+		value.AnnotateColor = 0
+	}
+	if value.AnnotateStroke < 0 || value.AnnotateStroke > 2 {
+		value.AnnotateStroke = 1
+	}
 	if stored.AppRefreshSeconds == nil && stored.AppRefreshHours != nil {
 		value.AppRefreshSeconds = *stored.AppRefreshHours * 60 * 60
 	}

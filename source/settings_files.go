@@ -616,3 +616,87 @@ func (a *application) scheduleFileStatusRefresh() {
 		})
 	})
 }
+
+// applyCaptureOption saves one capture preference and applies it to the live
+// capture.
+func (a *application) applyCaptureOption(change func(*config.Preferences)) {
+	next := a.preferences
+	change(&next)
+	if err := config.Save(a.path, next); err != nil {
+		a.toastMessage, a.toastKind = "无法保存设置："+err.Error(), "danger"
+		return
+	}
+	a.preferences = next
+	a.screen.annotateColor = next.AnnotateColor
+	a.screen.annotateStroke = next.AnnotateStroke
+	a.screen.pinKeepZoom = next.PinKeepZoom
+	a.toastMessage, a.toastKind = "设置已保存", "success"
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) annotateColorSelect(c *ui.Context) {
+	color := a.preferences.AnnotateColor
+	sel := components.Select(c, &color)
+	sel.Trigger.Label("默认颜色").Children(func() {
+		components.Text(c, annotateColorNames[color]).SingleLine()
+	})
+	sel.Popup(func(panel ui.Element) {
+		for index := range annotateColors {
+			item := sel.Item(index)
+			item.Children(func() {
+				components.Text(c, annotateColorNames[index]).SingleLine()
+			})
+		}
+	})
+	if sel.Trigger.Changed() && color != a.preferences.AnnotateColor {
+		a.applyCaptureOption(func(p *config.Preferences) { p.AnnotateColor = color })
+	}
+}
+
+func (a *application) annotateStrokeSelect(c *ui.Context) {
+	stroke := a.preferences.AnnotateStroke
+	names := []string{"细", "中", "粗"}
+	sel := components.Select(c, &stroke)
+	sel.Trigger.Label("默认粗细").Children(func() {
+		components.Text(c, names[stroke]).SingleLine()
+	})
+	sel.Popup(func(panel ui.Element) {
+		for index := range annotateStrokes {
+			item := sel.Item(index)
+			item.Children(func() {
+				components.Text(c, names[index]).SingleLine()
+			})
+		}
+	})
+	if sel.Trigger.Changed() && stroke != a.preferences.AnnotateStroke {
+		a.applyCaptureOption(func(p *config.Preferences) { p.AnnotateStroke = stroke })
+	}
+}
+
+func (a *application) pinResetSelect(c *ui.Context) {
+	keep := a.preferences.PinKeepZoom
+	sel := components.Select(c, &keep)
+	sel.Trigger.Label("双击还原基准").Children(func() {
+		components.Text(c, pinResetLabel(keep)).SingleLine()
+	})
+	sel.Popup(func(panel ui.Element) {
+		for _, choice := range []bool{false, true} {
+			item := sel.Item(choice)
+			item.Children(func() {
+				components.Text(c, pinResetLabel(choice)).SingleLine()
+			})
+		}
+	})
+	if sel.Trigger.Changed() && keep != a.preferences.PinKeepZoom {
+		a.applyCaptureOption(func(p *config.Preferences) { p.PinKeepZoom = keep })
+	}
+}
+
+func pinResetLabel(keep bool) string {
+	if keep {
+		return "上次缩放"
+	}
+	return "100%"
+}

@@ -718,6 +718,16 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 				{ID: "magnifier", Title: "放大镜", Description: "框选时在光标旁显示放大视图", Keywords: []string{"放大镜", "magnifier"},
 					Build: func(c *ui.Context) { a.settingSwitch(c, a.preferences.Magnifier, "放大镜", a.updateMagnifier) }},
 			}},
+			{ID: "annotate", Title: "标注", Items: []components.SettingsItem{
+				{ID: "annotate-color", Title: "默认颜色", Description: "标注工具的初始颜色", Keywords: []string{"标注", "颜色", "默认", "红", "黄", "蓝", "白"},
+					Build: func(c *ui.Context) { a.annotateColorSelect(c) }},
+				{ID: "annotate-stroke", Title: "默认粗细", Description: "标注工具的初始粗细", Keywords: []string{"标注", "粗细", "默认", "细", "中", "粗"},
+					Build: func(c *ui.Context) { a.annotateStrokeSelect(c) }},
+			}},
+			{ID: "pin", Title: "贴图", Items: []components.SettingsItem{
+				{ID: "pin-reset", Title: "双击还原基准", Description: "双击贴图时把缩放还原到哪个基准", Keywords: []string{"贴图", "双击", "还原", "缩放", "基准"},
+					Build: func(c *ui.Context) { a.pinResetSelect(c) }},
+			}},
 		}},
 		{ID: categoryHotkeys, Title: "快捷键管理", Icon: lucide.Keyboard(), Groups: []components.SettingsGroup{
 			{ID: "features", Title: "WinBox 功能", Items: []components.SettingsItem{

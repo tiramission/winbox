@@ -40,6 +40,7 @@ const appVersion = "0.6.3"
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
 	startup *mygo.MenuItem
+	pins    *mygo.MenuItem
 	check   *mygo.MenuItem
 }
 
@@ -220,6 +221,10 @@ func (a *application) start() error {
 		{ID: "startup", Type: "checkbox", Label: "开机启动", Click: func(*mygo.MenuItem, *mygo.Window) { a.updateStartup(!a.preferences.Startup) }},
 		{Type: "separator"},
 		{ID: "settings", Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
+		{ID: "pins", Label: "贴图", Submenu: []*mygo.MenuItem{
+			{ID: "pins-show", Label: "显示全部", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.showPins() }},
+			{ID: "pins-close", Label: "关闭全部", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.closePins() }},
+		}},
 		{ID: "about", Label: "关于 WinBox", Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.openCategory(categoryAbout)
 			a.showSettings()
@@ -235,6 +240,7 @@ func (a *application) start() error {
 	a.tray = tray
 	a.trayMenu = trayItems{
 		startup: menu.ItemByID("startup"),
+		pins:    menu.ItemByID("pins"),
 		check:   menu.ItemByID("check"),
 	}
 	tray.OnClick(a.showSettings)
@@ -262,6 +268,9 @@ func (a *application) start() error {
 	}
 	a.screen.magnifier = a.preferences.Magnifier
 	a.screen.changed = a.syncTray
+	a.screen.annotateColor = a.preferences.AnnotateColor
+	a.screen.annotateStroke = a.preferences.AnnotateStroke
+	a.screen.pinKeepZoom = a.preferences.PinKeepZoom
 	dir := filepath.Dir(a.path)
 	a.launcher.historyPath = filepath.Join(dir, "usage.json")
 	a.launcher.cachePath = filepath.Join(dir, startAppsFile)
