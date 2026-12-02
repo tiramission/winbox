@@ -60,6 +60,7 @@ WinBox 是一款 Windows 11 x64 托盘工具，提供两个互相独立的功能
 - 平台调用封装在 `internal/winapi`，应用索引在 `internal/apps`，文件搜索在 `internal/everything`，配置在 `internal/config`，共享视觉规则在 `internal/design`；界面文件保留在 main 包。
 - 设置、最近使用、打包应用缓存与 Everything 便携版都写入 `%AppData%\WinBox`，退出后热键释放、贴图销毁。
 - 文件搜索只依赖 ES 命令行与本地进程托管，不引入 Everything SDK、HTTP 服务或自建索引。
+- 停止 Everything 先发送 `-exit`，再在进程句柄上等待最多 3 秒，只对卡住的进程强制结束；1.4.1.1032 上 `-exit -wait` 不返回且实例不退出，不得使用。
 
 ## 4. 已知限制
 
