@@ -72,7 +72,6 @@ type launcher struct {
 	fileQuery                 string
 	fileGeneration            int
 	fileTimer                 *time.Timer
-	fileSearchDown            bool
 	submitMods                ui.Modifiers
 	// commandRunning is whether the file search instance answers, as shown by
 	// the launcher's start/stop row; commandBusy covers a download, start or
@@ -83,16 +82,6 @@ type launcher struct {
 	commandNote     string
 	commandPhase    commandPhase
 }
-
-// commandPhase marks the transition the action row is going through, so the row
-// can name the step instead of showing the state it started from.
-type commandPhase int
-
-const (
-	commandIdle commandPhase = iota
-	commandStarting
-	commandStopping
-)
 
 // refresh rebuilds the index for the current search sources. A newer request
 // supersedes a running one, so a settings change cannot be overwritten by the
@@ -226,6 +215,16 @@ func (l *launcher) show() {
 	l.toggle()
 }
 
+// commandPhase marks the transition the action row is going through, so the row
+// can name the step instead of showing the state it started from.
+type commandPhase int
+
+const (
+	commandIdle commandPhase = iota
+	commandStarting
+	commandStopping
+)
+
 func (l *launcher) toggle() {
 	if l.window != nil && l.window.IsVisible() {
 		l.dismiss()
@@ -242,8 +241,9 @@ func (l *launcher) toggle() {
 		l.list.OnSubmit = l.activate
 	}
 	l.query, l.lastQuery, l.problem = "", "", ""
-	l.files, l.fileQuery, l.fileSearchDown = nil, "", false
+	l.files, l.fileQuery = nil, ""
 	l.commandChecked = time.Time{}
+	l.refreshCommandState(true)
 	l.filter()
 	l.focus = true
 	l.fit()
@@ -376,7 +376,7 @@ func (l *launcher) applyFilter() {
 // supersedes the timer and any query already running, so results for a stale
 // query never appear.
 func (l *launcher) scheduleFiles() {
-	l.refreshCommandState()
+	l.refreshCommandState(false)
 	if l.fileTimer != nil {
 		l.fileTimer.Stop()
 		l.fileTimer = nil
@@ -384,13 +384,13 @@ func (l *launcher) scheduleFiles() {
 	l.fileGeneration++
 	query := strings.TrimSpace(l.query)
 	if l.fileSearch == nil || !l.preferences.Everything.Enabled {
-		l.files, l.fileQuery, l.fileSearchDown = nil, "", false
+		l.files, l.fileQuery = nil, ""
 		return
 	}
 	if !l.fileSearch.Ready() {
 		// Installed files are missing: there is nothing to ask. The footer note
 		// is only for a query that actually failed, so it stays off here.
-		l.files, l.fileQuery, l.fileSearchDown = nil, "", false
+		l.files, l.fileQuery = nil, ""
 		return
 	}
 	if query == "" {
@@ -429,7 +429,11 @@ func (l *launcher) runFileQuery(generation int, query string, limit int, syntax 
 		}
 		l.fileQuery = query
 		l.files = files
-		l.fileSearchDown = err != nil
+		// A missing instance is a reliable signal the file search is off; other
+		// errors, such as a timeout, say nothing about the state.
+		if errors.Is(err, everything.ErrNotRunning) {
+			l.commandRunning = false
+		}
 		l.applyFilter()
 		l.fit()
 		if l.window != nil {
@@ -537,14 +541,15 @@ func (l *launcher) everythingAnswers() bool {
 	return err == nil
 }
 
-// refreshCommandState asks whether the instance answers, so the row offers the
-// step that is actually possible. It is called when the query changes, at most
-// once a second.
-func (l *launcher) refreshCommandState() {
-	if l.fileSearch == nil || !l.preferences.Everything.Enabled || !matchesEverythingCommand(l.query) || l.commandBusy {
+// refreshCommandState asks whether the file search instance answers, so the
+// action row and the footer chip name the step that is actually possible. The
+// check is a single ES call and never starts or elevates Everything. force
+// skips the query and throttle guards, as when the window opens.
+func (l *launcher) refreshCommandState(force bool) {
+	if l.fileSearch == nil || !l.preferences.Everything.Enabled || l.commandBusy {
 		return
 	}
-	if time.Since(l.commandChecked) < time.Second {
+	if !force && (!matchesEverythingCommand(l.query) || time.Since(l.commandChecked) < time.Second) {
 		return
 	}
 	l.commandChecked = time.Now()
@@ -1097,7 +1102,12 @@ func (l *launcher) view(c *ui.Context) {
 			}).Fill()
 		}
 		ui.Row(c).FillWidth().Height(launcherFooter).Gap(design.SpaceL).AlignItems(ui.Center).Children(func() {
-			components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
+			ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
+				components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
+				if l.preferences.Everything.Enabled {
+					l.everythingStatus(c)
+				}
+			})
 			ui.Spacer(c)
 			l.hint(c, "↑↓", "选择")
 			l.hint(c, "Enter", "打开")
@@ -1112,11 +1122,9 @@ func (l *launcher) view(c *ui.Context) {
 			} else {
 				l.hint(c, "Esc", "关闭")
 			}
-			switch {
-			case l.fileSearchDown:
-				l.hint(c, "Ctrl+E", "Everything 未启动")
-			case fileResult:
-			default:
+			if fileResult {
+				l.hint(c, "Shift+Enter", "定位")
+			} else {
 				detailState := "开"
 				if l.preferences.HideResultDetails {
 					detailState = "关"
@@ -1125,6 +1133,31 @@ func (l *launcher) view(c *ui.Context) {
 			}
 		})
 	})
+}
+
+// everythingStatus is the footer chip beside the WinBox mark: a colored dot
+// and the file search state, kept left of the shortcut hints so neither hides
+// the other.
+func (l *launcher) everythingStatus(c *ui.Context) {
+	t := c.Theme()
+	label := "Everything 已停止"
+	color := t.TextMuted
+	switch l.commandPhase {
+	case commandStarting:
+		label, color = "Everything 正在启动…", t.Accent
+	case commandStopping:
+		label, color = "Everything 正在停止…", t.Accent
+	default:
+		if l.commandRunning {
+			label, color = "Everything 运行中", t.Success
+		}
+	}
+	chip := ui.Row(c).Shrink(0).Gap(design.SpaceXS).AlignItems(ui.Center).Label(label)
+	chip.Children(func() {
+		ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(color)
+		components.Text(c, label).FontSize(design.FontHint).TextColor(color).SingleLine()
+	})
+	components.Tooltip(c, chip, "文件搜索状态；Ctrl+E 打开文件搜索设置")
 }
 
 func (l *launcher) resultMarker(c *ui.Context, icon func() *ui.SVG, label, description string, background ui.Color) {
