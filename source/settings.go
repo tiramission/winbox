@@ -178,6 +178,16 @@ func (a *application) settingsContent(c *ui.Context) {
 	})
 	header.DragWindow()
 	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Border)
+	if query == "" {
+		switch selected {
+		case categoryTray:
+			a.trayEntriesView(c)
+			return
+		case categoryApps:
+			a.appListView(c)
+			return
+		}
+	}
 	components.ScrollView(c, components.ScrollViewOptions{}).Grow(1).Shrink(1).MinHeight(0).Children(func() {
 		ui.Column(c).Key(query+"|"+selected).FillWidth().MinWidth(0).
 			Padding(design.SpaceXL, design.SpaceXL, design.SpaceXL, design.SpaceXL).Gap(design.SpaceXL).Children(func() {
@@ -254,17 +264,61 @@ func (a *application) settingsCard(c *ui.Context, title string, items []componen
 		if title != "" {
 			components.Text(c, title).FontSize(design.FontHint).Bold().TextColor(t.TextMuted).Padding(0, 2, 0, 2)
 		}
-		card := ui.Column(c).FillWidth().MinWidth(0).Radius(design.RadiusCard)
-		card.Background(t.Surface).BorderWidth(1).BorderColor(t.Border)
-		card.Shadow(0, 1, 3, 0, t.Text.Alpha(0.05))
-		card.Padding(0, design.SpaceL).Children(func() {
+		settingsRowsCard(c).Children(func() {
 			for i, item := range items {
 				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.7))
+					settingsRowDivider(c)
 				}
 				a.settingsItem(c, item)
 			}
 		})
+	})
+}
+
+func settingsRowsCard(c *ui.Context) ui.Element {
+	t := c.Theme()
+	return ui.Column(c).FillWidth().MinWidth(0).Radius(design.RadiusCard).
+		Background(t.Surface).BorderWidth(1).BorderColor(t.Border).
+		Shadow(0, 1, 3, 0, t.Text.Alpha(0.05)).Padding(0, design.SpaceL)
+}
+
+func settingsRowDivider(c *ui.Context) {
+	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(c.Theme().Border.Alpha(0.7))
+}
+
+func settingsRecords(c *ui.Context, category string, toolbar, rows func()) {
+	ui.Column(c).Key(category).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Shrink(0).Padding(design.SpaceXL, design.SpaceXL, design.SpaceM).Gap(design.SpaceS).Children(toolbar)
+		components.ScrollView(c, components.ScrollViewOptions{}).Grow(1).Shrink(1).MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Padding(0, design.SpaceXL, design.SpaceXL).Children(rows)
+		})
+	})
+}
+
+func settingsRecordRow(c *ui.Context, name, detail, status string, icon *ui.Bitmap, fallback func() *ui.SVG, statusColor ui.Color, muted bool) {
+	t := c.Theme()
+	nameColor := t.Text
+	if muted {
+		nameColor = t.TextMuted
+	}
+	ui.Row(c).FillWidth().MinWidth(0).MinHeight(54).Padding(design.SpaceS, 0).AlignItems(ui.Center).Gap(design.SpaceM).Children(func() {
+		ui.Box(c).Size(30, 30).Shrink(0).Radius(design.RadiusControl).Background(t.Text.Alpha(0.05)).Center().Children(func() {
+			if icon != nil {
+				components.Image(c, icon).Size(20, 20)
+			} else {
+				components.Icon(c, fallback).Size(16, 16).TextColor(t.TextMuted)
+			}
+		})
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+			label := components.Text(c, name).FontSize(design.FontBody).TextColor(nameColor).FillWidth().SingleLine().Ellipsis("…")
+			components.Tooltip(c, label, name)
+			if detail != "" {
+				line := components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).FillWidth().SingleLine().Ellipsis("…")
+				components.Tooltip(c, line, detail)
+			}
+		})
+		components.Badge(c, status).AlignSelf(ui.Center).
+			Background(statusColor.Alpha(0.10)).BorderColor(statusColor.Alpha(0.25)).TextColor(statusColor)
 	})
 }
 
@@ -713,8 +767,8 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			}},
 		}},
 		{ID: categoryFiles, Title: "文件搜索", Icon: lucide.FileSearch(), Groups: a.fileSettingsGroups(c)},
-		{ID: categoryTray, Title: "托盘菜单", Icon: lucide.LayoutGrid(), Groups: a.traySettingsGroups(c)},
-		{ID: categoryApps, Title: "应用列表", Icon: lucide.Package(), Groups: a.appListSettingsGroups(c)},
+		{ID: categoryTray, Title: "托盘菜单", Icon: lucide.LayoutGrid(), Groups: a.traySettingsGroups()},
+		{ID: categoryApps, Title: "应用列表", Icon: lucide.Package(), Groups: a.appListSettingsGroups()},
 		{ID: categoryCapture, Title: "截图贴图", Icon: lucide.Crop(), Groups: []components.SettingsGroup{
 			{ID: "capture", Title: "", Items: []components.SettingsItem{
 				{ID: "enabled", Title: "启用", Description: "按快捷键框选屏幕，复制或贴到窗口上方", Keywords: []string{"启用", "开关"},

@@ -22,31 +22,17 @@ type appListState struct {
 	loaded  bool
 	loading bool
 	apps    []winapi.InstalledApp
-	note    string
 	// filter is the selected scope: 全部, 系统 or 用户.
-	filter appFilter
+	filter int
 	// query is the case-insensitive name/publisher filter typed locally.
 	query string
 }
 
-type appFilter int
-
 const (
-	appFilterAll appFilter = iota
+	appFilterAll = iota
 	appFilterMachine
 	appFilterUser
 )
-
-func (f appFilter) label() string {
-	switch f {
-	case appFilterMachine:
-		return "系统"
-	case appFilterUser:
-		return "用户"
-	default:
-		return "全部"
-	}
-}
 
 func (a *application) loadApps() {
 	if a.appListState.loading {
@@ -104,143 +90,72 @@ func (a *application) filteredApps() []winapi.InstalledApp {
 	return out
 }
 
-func (a *application) scopeCounts() (machine, user int) {
-	for _, app := range a.appListState.apps {
-		if app.Scope == winapi.ScopeMachine {
-			machine++
-		} else {
-			user++
-		}
-	}
-	return machine, user
-}
-
-// appListSettingsGroups is the "应用列表" page: a read-only view of the
-// Windows uninstall registry with scope filters.
-func (a *application) appListSettingsGroups(c *ui.Context) []components.SettingsGroup {
-	return []components.SettingsGroup{
-		{ID: "app-list", Title: "已安装应用", Items: []components.SettingsItem{
-			{ID: "app-list", Title: "应用列表", Description: "Windows 卸载注册表中的程序（HKLM/HKCU …\\Uninstall），只读；按系统/用户安装来源过滤", Keywords: []string{"应用", "列表", "程序", "卸载", "安装", "uninstall", "注册表", "系统", "用户"},
-				Content: func(c *ui.Context) { a.appListView(c) }},
-		}},
-	}
+func (a *application) appListSettingsGroups() []components.SettingsGroup {
+	return []components.SettingsGroup{{ID: "app-list", Items: []components.SettingsItem{{
+		ID: "app-list", Title: "已安装应用", Description: "按名称、发布者或安装来源查看应用。",
+		Keywords: []string{"应用", "列表", "程序", "卸载", "安装", "uninstall", "注册表", "系统", "用户"},
+		Build: func(c *ui.Context) {
+			components.Button(c, "打开", components.ButtonSecondary).Label("打开应用列表").OnClick(func() { a.openCategory(categoryApps) })
+		},
+	}}}}
 }
 
 func (a *application) appListView(c *ui.Context) {
-	t := c.Theme()
 	a.ensureApps()
-
-	ui.Column(c).FillWidth().Gap(design.SpaceS).Children(func() {
-		// Scope filter and search share the header row.
-		head := ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(design.SpaceS)
-		head.Children(func() {
-			filter := a.appListState.filter
-			sel := components.Select(c, &filter)
-			sel.Trigger.Label("安装来源").Children(func() {
-				components.Text(c, filter.label()).SingleLine()
-			})
-			sel.Popup(func(panel ui.Element) {
-				for _, choice := range []appFilter{appFilterAll, appFilterMachine, appFilterUser} {
-					item := sel.Item(choice)
-					item.Children(func() {
-						components.Text(c, choice.label()).SingleLine()
-					})
-				}
-			})
-			if sel.Trigger.Changed() && filter != a.appListState.filter {
-				a.appListState.filter = filter
-				if a.settings != nil {
-					a.settings.Invalidate()
-				}
-			}
-			components.TextBox(c, &a.appListState.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
-				Label("搜索应用").Grow(1).MinWidth(0).Placeholder("按名称或发布者过滤")
-			components.Button(c, "刷新", components.ButtonGhost).Label("重新读取应用列表").OnClick(a.loadApps)
+	state := &a.appListState
+	apps := a.filteredApps()
+	settingsRecords(c, categoryApps, func() {
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceS).Children(func() {
+			components.TextBox(c, &state.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
+				Label("搜索应用").Grow(1).MinWidth(0).Placeholder("搜索名称或发布者")
+			components.Tabs(c, &state.filter, components.TabsSegmented, "全部", "系统", "用户").List.Label("安装来源").AlignSelf(ui.Center).Shrink(0)
+			components.IconButton(c, lucide.RefreshCw(), "刷新应用列表", components.IconButtonPlain).Shrink(0).
+				Disabled(state.loading).OnClick(a.loadApps)
 		})
-
-		if a.appListState.loading {
-			components.Text(c, "正在读取应用列表…").FontSize(design.FontHint).TextColor(t.TextMuted)
-		} else if !a.appListState.loaded {
-			components.Text(c, "尚未读取应用列表").FontSize(design.FontHint).TextColor(t.TextMuted)
-		} else if a.appListState.note != "" {
-			components.Text(c, a.appListState.note).FontSize(design.FontHint).TextColor(t.TextMuted)
+		summary := fmt.Sprintf("%d 个应用", len(apps))
+		if state.loading {
+			summary = "正在读取应用…"
 		}
-
-		apps := a.filteredApps()
-		machine, user := a.scopeCounts()
-		summary := "尚未读取"
-		if a.appListState.loaded && !a.appListState.loading {
-			switch a.appListState.filter {
-			case appFilterMachine:
-				summary = fmt.Sprintf("系统安装 %d 项", machine)
-			case appFilterUser:
-				summary = fmt.Sprintf("用户安装 %d 项", user)
-			default:
-				summary = fmt.Sprintf("共 %d 项：系统 %d，用户 %d", machine+user, machine, user)
+		components.Text(c, summary).FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
+	}, func() {
+		if len(apps) == 0 {
+			if state.loading {
+				return
 			}
-			if a.appListState.query != "" {
-				summary += fmt.Sprintf("，匹配 %d 项", len(apps))
+			if state.filter == appFilterAll && strings.TrimSpace(state.query) == "" {
+				design.StateBlock(c, lucide.Package, "没有已安装的应用", "")
+			} else {
+				design.StateBlock(c, lucide.SearchX, "没有匹配的应用", "试试其他关键词或安装来源")
 			}
+			return
 		}
-		components.Text(c, summary).FontSize(design.FontHint).TextColor(t.TextMuted)
-
-		if len(apps) == 0 && a.appListState.loaded && !a.appListState.loading {
-			components.Text(c, "没有匹配的应用").FontSize(design.FontHint).TextColor(t.TextMuted)
-		}
-		list := ui.Column(c).FillWidth().Gap(1).Shrink(1).MinHeight(0)
-		list.Children(func() {
-			for _, app := range apps {
-				a.appRow(c, app)
+		settingsRowsCard(c).Children(func() {
+			for i, app := range apps {
+				if i > 0 {
+					settingsRowDivider(c)
+				}
+				ui.Box(c).Key(app.Key).FillWidth().MinWidth(0).Children(func() { a.appRow(c, app) })
 			}
 		})
 	})
 }
 
-// appRow draws one uninstall entry with its real icon when available.
 func (a *application) appRow(c *ui.Context, app winapi.InstalledApp) {
-	t := c.Theme()
-	scope := "用户"
-	scopeColor := t.Accent
+	scope, statusColor := "用户", c.Theme().Accent
 	if app.Scope == winapi.ScopeMachine {
-		scope = "系统"
-		scopeColor = t.TextMuted
+		scope, statusColor = "系统", c.Theme().TextMuted
 	}
-
-	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceS)
-	row.Padding(design.SpaceXS, 0)
-	row.Children(func() {
-		if icon := a.appIcon(app); icon != nil {
-			components.Image(c, icon).Size(18, 18).Shrink(0)
-		} else {
-			components.Icon(c, lucide.Package).Size(16, 16).Shrink(0).TextColor(t.TextMuted)
+	name := app.Name
+	if app.SystemComponent {
+		name += "（系统组件）"
+	}
+	var details []string
+	for _, value := range []string{app.Version, app.Publisher, winapi.AppSizeText(app.EstimateKB)} {
+		if value = strings.TrimSpace(value); value != "" {
+			details = append(details, value)
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			name := app.Name
-			if app.SystemComponent {
-				name += "（系统组件）"
-			}
-			components.Text(c, name).FontSize(design.FontHint).SingleLine().Ellipsis("…").TextColor(t.Text)
-			detail := strings.TrimSpace(app.Publisher)
-			if app.Version != "" {
-				if detail != "" {
-					detail = app.Version + " · " + detail
-				} else {
-					detail = app.Version
-				}
-			}
-			if size := winapi.AppSizeText(app.EstimateKB); size != "" {
-				if detail != "" {
-					detail += " · " + size
-				} else {
-					detail = size
-				}
-			}
-			if detail != "" {
-				components.Text(c, detail).FontSize(design.FontKeycap).SingleLine().Ellipsis("…").TextColor(t.TextMuted)
-			}
-		})
-		components.Text(c, scope).FontSize(design.FontKeycap).TextColor(scopeColor).Shrink(0)
-	})
+	}
+	settingsRecordRow(c, name, strings.Join(details, " · "), scope, a.appIcon(app), lucide.Package, statusColor, false)
 }
 
 // appIcon returns a cached bitmap for an entry's icon reference. Relative

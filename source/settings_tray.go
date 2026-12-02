@@ -47,15 +47,14 @@ func (a *application) staleTrayCount(entries []winapi.TrayIconEntry) int {
 	return stale
 }
 
-// traySettingsGroups is the "托盘菜单" page: every record Windows keeps for
-// tray icons, stale ones gray, with a one-click cleanup.
-func (a *application) traySettingsGroups(c *ui.Context) []components.SettingsGroup {
-	return []components.SettingsGroup{
-		{ID: "tray-entries", Title: "托盘图标记录", Items: []components.SettingsItem{
-			{ID: "tray-list", Title: "托盘图标记录", Description: "Windows 保留的托盘图标设置（注册表 HKCU\\Control Panel\\NotifyIconSettings），程序已卸载或移动的记录标记为无效", Keywords: []string{"托盘", "菜单", "图标", "无效", "失效", "清理", "注册表", "notifyicon"},
-				Content: func(c *ui.Context) { a.trayEntriesView(c) }},
-		}},
-	}
+func (a *application) traySettingsGroups() []components.SettingsGroup {
+	return []components.SettingsGroup{{ID: "tray-entries", Items: []components.SettingsItem{{
+		ID: "tray-list", Title: "托盘图标记录", Description: "查看 Windows 保存的托盘图标，清理程序已不存在的记录。",
+		Keywords: []string{"托盘", "菜单", "图标", "无效", "失效", "清理", "注册表", "notifyicon"},
+		Build: func(c *ui.Context) {
+			components.Button(c, "打开", components.ButtonSecondary).Label("打开托盘菜单").OnClick(func() { a.openCategory(categoryTray) })
+		},
+	}}}}
 }
 
 // trayEntryIcon returns a cached bitmap of the recorded executable's icon.
@@ -75,86 +74,53 @@ func (a *application) trayEntryIcon(path string) *ui.Bitmap {
 }
 
 func (a *application) trayEntriesView(c *ui.Context) {
-	t := c.Theme()
 	entries := a.trayEntries()
 	stale := a.staleTrayCount(entries)
-
-	ui.Column(c).FillWidth().Gap(design.SpaceS).Children(func() {
-		summary := ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(design.SpaceS).Children(func() {
-			components.Text(c, fmt.Sprintf("共 %d 条记录，%d 条无效", len(entries), stale)).FontSize(design.FontHint).TextColor(t.TextMuted)
+	settingsRecords(c, categoryTray, func() {
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceS).Children(func() {
+			summary := fmt.Sprintf("%d 条记录 · %d 条无效", len(entries), stale)
+			components.Text(c, summary).FontSize(design.FontBody).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0).Wrap()
+			label := "清理无效记录"
 			if a.trayState.cleaning {
-				components.Text(c, "正在清理…").FontSize(design.FontHint).TextColor(t.Accent)
-			} else if a.trayState.note != "" {
-				components.Text(c, a.trayState.note).FontSize(design.FontHint).TextColor(t.TextMuted)
+				label = "正在清理…"
 			}
-		})
-
-		if len(entries) == 0 {
-			components.Text(c, "没有托盘图标记录").FontSize(design.FontHint).TextColor(t.TextMuted)
-		}
-		list := ui.Column(c).FillWidth().Gap(1).Shrink(1).MinHeight(0)
-		list.Children(func() {
-			for _, entry := range entries {
-				a.trayEntryRow(c, entry)
-			}
-		})
-
-		buttons := ui.Row(c).FillWidth().Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center)
-		buttons.Children(func() {
-			components.Button(c, "刷新", components.ButtonGhost).Label("重新读取托盘图标记录").OnClick(func() {
+			components.Button(c, label, components.ButtonSecondary).Shrink(0).
+				Disabled(stale == 0 || a.trayState.cleaning).OnClick(a.cleanTrayEntries)
+			components.IconButton(c, lucide.RefreshCw(), "刷新托盘记录", components.IconButtonPlain).Shrink(0).
+				Disabled(a.trayState.cleaning).OnClick(func() {
 				a.refreshTrayEntries()
 				a.trayState.note = ""
-				if a.settings != nil {
-					a.settings.Invalidate()
-				}
 			})
-			if stale > 0 && !a.trayState.cleaning {
-				components.Button(c, fmt.Sprintf("一键清理无效记录（%d）", stale), components.ButtonPrimary).Label("删除全部无效托盘记录").OnClick(a.cleanTrayEntries)
-			} else {
-				label := "正在清理…"
-				if stale == 0 {
-					label = "没有需要清理的无效记录"
+		})
+		if note := a.trayState.note; note != "" {
+			components.Text(c, note).FontSize(design.FontHint).TextColor(c.Theme().TextMuted).Wrap()
+		}
+	}, func() {
+		if len(entries) == 0 {
+			design.StateBlock(c, lucide.AppWindow, "没有托盘图标记录", "")
+			return
+		}
+		settingsRowsCard(c).Children(func() {
+			for i, entry := range entries {
+				if i > 0 {
+					settingsRowDivider(c)
 				}
-				components.Button(c, "一键清理无效记录", components.ButtonSecondary).Label(label).Disabled(true).Opacity(0.45)
+				ui.Box(c).Key(entry.Key).FillWidth().MinWidth(0).Children(func() { a.trayEntryRow(c, entry) })
 			}
 		})
-		_ = summary
 	})
 }
 
-// trayEntryRow draws one record. Valid rows show the executable's real icon;
-// stale rows gray out and carry a slash icon.
 func (a *application) trayEntryRow(c *ui.Context, entry winapi.TrayIconEntry) {
-	t := c.Theme()
-	name, state := trayEntryName(entry), "无效"
-	textColor := t.TextMuted
-	if entry.Exists {
-		state = "有效"
-		textColor = t.Text
+	name, detail := trayEntryName(entry), entry.Path
+	if detail == "" {
+		detail = "未记录程序路径"
 	}
-
-	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceS)
-	row.Padding(design.SpaceXS, 0)
-	row.Children(func() {
-		if entry.Exists {
-			if icon := a.trayEntryIcon(entry.Path); icon != nil {
-				components.Image(c, icon).Size(18, 18).Shrink(0)
-			} else {
-				components.Icon(c, lucide.AppWindow).Size(16, 16).Shrink(0).TextColor(t.TextMuted)
-			}
-		} else {
-			components.Icon(c, lucide.CircleSlash).Size(16, 16).Shrink(0).TextColor(t.TextMuted)
-		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			components.Text(c, name).FontSize(design.FontHint).SingleLine().Ellipsis("…").TextColor(textColor)
-			if entry.Path != "" {
-				components.Text(c, entry.Path).FontSize(design.FontKeycap).SingleLine().Ellipsis("…").TextColor(t.TextMuted)
-			} else {
-				components.Text(c, "未记录程序路径").FontSize(design.FontKeycap).TextColor(t.TextMuted)
-			}
-		})
-		components.Text(c, state).FontSize(design.FontKeycap).TextColor(textColor).Shrink(0)
-	})
+	if entry.Exists {
+		settingsRecordRow(c, name, detail, "有效", a.trayEntryIcon(entry.Path), lucide.AppWindow, c.Theme().Success, false)
+		return
+	}
+	settingsRecordRow(c, name, detail, "无效", nil, lucide.CircleSlash, c.Theme().TextMuted, true)
 }
 
 func trayEntryName(entry winapi.TrayIconEntry) string {
@@ -176,9 +142,10 @@ func (a *application) cleanTrayEntries() {
 	if a.settings != nil {
 		a.settings.Invalidate()
 	}
+	entries := a.trayEntries()
 	go func() {
 		removed, failed := 0, 0
-		for _, entry := range a.trayEntries() {
+		for _, entry := range entries {
 			if entry.Exists {
 				continue
 			}
