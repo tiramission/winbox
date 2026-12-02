@@ -151,7 +151,7 @@ func (a *application) trayEntryRow(c *ui.Context, entry winapi.TrayIconEntry) {
 			preference = "任务栏通知区域"
 		}
 	}
-	hint := fmt.Sprintf("程序路径：%s\n记录状态：%s\n显示偏好：%s", detail, status, preference)
+	hint := fmt.Sprintf("程序路径：%s\n记录状态：%s\n显示偏好：%s\n注册表路径：%s", detail, status, preference, entry.RegistryPath())
 	action := func() {
 		components.IconButton(c, lucide.FolderOpen(), "打开所在位置", components.IconButtonPlain).Shrink(0).
 			Disabled(!entry.Exists).OnClick(func() { a.openTrayEntryLocation(entry.Path) })
@@ -164,13 +164,22 @@ func (a *application) trayEntryRow(c *ui.Context, entry winapi.TrayIconEntry) {
 }
 
 func (a *application) openTrayEntryLocation(path string) {
-	if _, err := os.Stat(path); err != nil {
-		a.toastMessage, a.toastKind = "程序路径已不可用，请刷新托盘记录", "danger"
-		return
-	}
-	if err := revealInExplorer(path); err != nil {
-		a.toastMessage, a.toastKind = "无法打开程序所在位置："+err.Error(), "danger"
-	}
+	window := a.settings
+	go func() {
+		var message string
+		if _, err := os.Stat(path); err != nil {
+			message = "程序路径已不可用，请刷新托盘记录"
+		} else if err := winapi.SelectInExplorer(path); err != nil {
+			message = "无法打开程序所在位置：" + err.Error()
+		} else {
+			return
+		}
+		window.Update(func() {
+			if a.settings == window {
+				a.toastMessage, a.toastKind = message, "danger"
+			}
+		})
+	}()
 }
 
 func trayEntryName(entry winapi.TrayIconEntry) string {

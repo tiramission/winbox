@@ -26,6 +26,10 @@ type TrayIconEntry struct {
 	Exists bool
 }
 
+func (entry TrayIconEntry) RegistryPath() string {
+	return `HKEY_CURRENT_USER\` + trayIconsKeyPath + `\` + entry.Key
+}
+
 // TrayIconEntries lists every record under NotifyIconSettings, stale ones
 // last. An empty result with a nil error means the key exists but is empty;
 // ErrNotExist means this Windows build has no such key at all.

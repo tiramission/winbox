@@ -164,6 +164,9 @@ func (a *application) appRow(c *ui.Context, app winapi.InstalledApp) {
 	if location := strings.TrimSpace(app.InstallLocation); location != "" {
 		lines = append(lines, "安装位置："+location)
 	}
+	if app.RegistryPath != "" {
+		lines = append(lines, "注册表路径："+app.RegistryPath)
+	}
 	settingsRecordRow(c, name, strings.Join(details, " · "), scope, strings.Join(lines, "\n"), a.appIcon(app), lucide.Package, statusColor, false, nil)
 }
 

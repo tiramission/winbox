@@ -19,7 +19,8 @@ const (
 // InstalledApp is one entry of an Uninstall key.
 type InstalledApp struct {
 	// Key identifies the entry (its registry subkey name).
-	Key string
+	Key          string
+	RegistryPath string
 	// Scope is where the entry was found: machine or user.
 	Scope AppScope
 	// Name is DisplayName; empty names (component entries) are skipped
@@ -59,12 +60,13 @@ func InstalledApps() ([]InstalledApp, error) {
 	var apps []InstalledApp
 	views := []struct {
 		root  registry.Key
+		hive  string
 		path  string
 		scope AppScope
 	}{
-		{registry.LOCAL_MACHINE, uninstallMachine64, ScopeMachine},
-		{registry.LOCAL_MACHINE, uninstallMachine32, ScopeMachine},
-		{registry.CURRENT_USER, uninstallUser, ScopeUser},
+		{registry.LOCAL_MACHINE, "HKEY_LOCAL_MACHINE", uninstallMachine64, ScopeMachine},
+		{registry.LOCAL_MACHINE, "HKEY_LOCAL_MACHINE", uninstallMachine32, ScopeMachine},
+		{registry.CURRENT_USER, "HKEY_CURRENT_USER", uninstallUser, ScopeUser},
 	}
 	seen := map[string]int{}
 	for _, view := range views {
@@ -78,10 +80,12 @@ func InstalledApps() ([]InstalledApp, error) {
 			continue
 		}
 		for _, name := range names {
-			app, ok := readInstalledApp(view.root, view.path+`\`+name, name, view.scope)
+			path := view.path + `\` + name
+			app, ok := readInstalledApp(view.root, path, name, view.scope)
 			if !ok {
 				continue
 			}
+			app.RegistryPath = view.hive + `\` + path
 			if index, dup := seen[name]; dup {
 				apps[index] = app
 				continue
