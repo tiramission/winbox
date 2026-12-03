@@ -27,7 +27,12 @@ var (
 	deleteObject        = gdi32.NewProc("DeleteObject")
 	bitBlt              = gdi32.NewProc("BitBlt")
 	flushGDI            = gdi32.NewProc("GdiFlush")
+	dwmFlush            = dwmapi.NewProc("DwmFlush")
 )
+
+func FlushDesktopComposition() {
+	dwmFlush.Call()
+}
 
 type nativeRect struct{ Left, Top, Right, Bottom int32 }
 

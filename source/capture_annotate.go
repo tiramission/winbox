@@ -78,7 +78,6 @@ type textEdit struct {
 type delayState struct {
 	frame     int
 	remaining int
-	total     int
 }
 
 func (t annotateTool) label() string {
@@ -300,13 +299,26 @@ func (a *annotation) margin() int {
 // artwork renders (and caches) the annotation into its own bitmap. sample
 // answers the average color of a mosaic block in screen coordinates.
 func (a *annotation) artwork(sample func(block image.Point) color.RGBA) *image.RGBA {
+	return a.artworkInto(sample, nil)
+}
+
+func (a *annotation) artworkInto(sample func(image.Point) color.RGBA, buffer *image.RGBA) *image.RGBA {
 	if a.flat != nil {
 		return a.flat
 	}
 	bounds := a.bounds()
 	margin := a.margin()
 	size := bounds.Size().Add(image.Pt(margin*2, margin*2))
-	img := image.NewRGBA(image.Rectangle{Max: size})
+	rect := image.Rectangle{Max: size}
+	var img *image.RGBA
+	stride := size.X * 4
+	if buffer != nil && cap(buffer.Pix) >= stride*size.Y {
+		pixels := buffer.Pix[:stride*size.Y]
+		clear(pixels)
+		img = &image.RGBA{Pix: pixels, Stride: stride, Rect: rect}
+	} else {
+		img = image.NewRGBA(rect)
+	}
 	offset := bounds.Min.Sub(image.Pt(margin, margin))
 	local := func(p image.Point) image.Point { return p.Sub(offset) }
 	half := float64(a.width) / 2

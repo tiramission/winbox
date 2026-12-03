@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -88,6 +89,72 @@ func TestNativeCaptureGeometry(t *testing.T) {
 	})
 	if checkErr != nil {
 		t.Fatal(checkErr)
+	}
+}
+
+func TestNativePinClickThrough(t *testing.T) {
+	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" {
+		t.Skip("requires WINBOX_NATIVE_SMOKE=1 in a desktop session")
+	}
+	var checkErr error
+	var lower, upper *mygo.Window
+	var at image.Point
+	mygo.RunOnMain(func() {
+		screens, err := winapi.MonitorBounds()
+		if err != nil {
+			checkErr = err
+			return
+		}
+		bounds := image.Rect(100, 100, 340, 300).Add(screens[0].Min)
+		at = bounds.Min.Add(bounds.Size().Div(2))
+		content := ui.View(func(ctx *ui.Context) { ui.Box(ctx).Fill().Background(ui.RGB(60, 120, 180)) })
+		lower = mygo.NewWindow(mygo.WindowOptions{Hidden: true, Frameless: true, Content: content})
+		upper = mygo.NewWindow(mygo.WindowOptions{Hidden: true, Frameless: true, Content: content})
+		for _, window := range []*mygo.Window{lower, upper} {
+			winapi.PlacePixels(window.NativeHandle(), bounds)
+			window.ShowInactive()
+			winapi.PlacePixels(window.NativeHandle(), bounds)
+		}
+	})
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
+	defer mygo.RunOnMain(func() { upper.Destroy(); lower.Destroy() })
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	windowFromPoint := user32.NewProc("WindowFromPoint")
+	getAncestor := user32.NewProc("GetAncestor")
+	waitHit := func(window *mygo.Window) {
+		t.Helper()
+		var hit, expected uintptr
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			mygo.RunOnMain(func() {
+				expected = window.NativeHandle()
+				hwnd, _, _ := windowFromPoint.Call(uintptr(uint32(at.X)) | uintptr(uint32(at.Y))<<32)
+				hit, _, _ = getAncestor.Call(hwnd, 2)
+			})
+			if hit == expected {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("hit %v at %v, want %v", hit, at, expected)
+	}
+	waitHit(upper)
+	pin := &pinWindow{window: upper}
+	mygo.RunOnMain(func() {
+		upper.SetOpacity(0.6)
+		pin.setClickThrough(true)
+		pin.setClickThrough(true)
+	})
+	waitHit(lower)
+	if upper.Opacity() != 0.42 {
+		t.Fatalf("click-through opacity = %v, want 0.42", upper.Opacity())
+	}
+	mygo.RunOnMain(func() { (&capture{pins: []*pinWindow{pin}}).showPins() })
+	waitHit(upper)
+	if upper.IgnoresMouseEvents() || upper.Opacity() != 0.6 {
+		t.Fatal("restored pin did not preserve opacity with mouse input enabled")
 	}
 }
 

@@ -1005,22 +1005,67 @@ func TestAnnotationDraftReplacesPreviousShape(t *testing.T) {
 	s := &selection{
 		region:      image.Rect(-100, 40, 100, 240),
 		tool:        toolRect,
-		draftFlat:   image.NewRGBA(image.Rect(0, 0, 200, 200)),
+		draftFlat:   image.NewRGBA(image.Rectangle{}),
 		draftPoints: []image.Point{{-80, 60}, {-80, 60}},
 	}
 	c := &capture{}
 	c.moveAnnotation(s, image.Pt(-20, 120))
-	if s.draftFlat.RGBAAt(79, 60).A == 0 {
-		t.Fatal("first rectangle was not rendered")
+	if s.draftFlat.RGBAAt(-21, 100).A == 0 || s.draftFlat.Bounds().Dx() >= s.region.Dx() {
+		t.Fatal("first rectangle was not rendered into a bounded draft")
 	}
 	bitmap := s.draftPicture
 	c.moveAnnotation(s, image.Pt(20, 160))
-	if s.draftPicture != bitmap || s.draftFlat.RGBAAt(79, 60).A != 0 || s.draftFlat.RGBAAt(119, 60).A == 0 {
+	if s.draftPicture != bitmap || s.draftFlat.RGBAAt(-21, 100).A != 0 || s.draftFlat.RGBAAt(19, 100).A == 0 {
 		t.Fatal("draft retained old pixels or failed to update the same bitmap")
 	}
 	c.finishAnnotation(s)
 	if s.draftPicture != nil || len(s.annotations) != 1 {
 		t.Fatal("finishing did not replace the draft with one annotation")
+	}
+}
+
+func TestPenDraftGrowsWithoutLosingPixels(t *testing.T) {
+	s := &selection{
+		region:      image.Rect(-3840, 0, 0, 2160),
+		tool:        toolPen,
+		draftFlat:   image.NewRGBA(image.Rectangle{}),
+		draftPoints: []image.Point{{-3800, 40}},
+	}
+	c := &capture{}
+	c.moveAnnotation(s, image.Pt(-3780, 40))
+	first := s.draftFlat.Bounds()
+	if first.Dx() > 128 || first.Dy() > 128 {
+		t.Fatalf("short stroke used oversized draft %v", first)
+	}
+	c.moveAnnotation(s, image.Pt(-3600, 40))
+	if s.draftFlat.RGBAAt(-3790, 40).A == 0 || s.draftFlat.RGBAAt(-3610, 40).A == 0 {
+		t.Fatal("growing draft lost stroke pixels")
+	}
+}
+
+func TestSelectionStaysInsideDesktop(t *testing.T) {
+	s := &selection{
+		region: image.Rect(-40, 20, -10, 50),
+		frames: []screenFrame{{bounds: image.Rect(-100, 0, 0, 100)}, {bounds: image.Rect(0, 40, 100, 140)}},
+	}
+	if got := s.limitRegion(s.region.Add(image.Pt(-90, 0)), true); got != image.Rect(-100, 20, -70, 50) {
+		t.Fatalf("moving changed size or left desktop: %v", got)
+	}
+	if got := s.limitRegion(image.Rect(10, 0, 30, 20), true); got != s.region {
+		t.Fatalf("accepted a selection entirely in the display gap: %v", got)
+	}
+	if got := s.limitRegion(image.Rect(-120, 20, -10, 50), false); got != image.Rect(-100, 20, -10, 50) {
+		t.Fatalf("resizing left desktop: %v", got)
+	}
+}
+
+func TestStaleCaptureCountdownCannotAdvanceReplacement(t *testing.T) {
+	replacement := &delayState{remaining: 1}
+	s := &selection{delay: replacement}
+	c := &capture{active: s}
+	c.tickDelay(s, &delayState{remaining: 1})
+	if s.delay != replacement || replacement.remaining != 1 {
+		t.Fatal("cancelled countdown advanced its replacement")
 	}
 }
 
