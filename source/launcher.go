@@ -76,11 +76,11 @@ type launcher struct {
 	// commandRunning is whether the file search instance answers, as shown by
 	// the launcher's start/stop row; commandBusy covers a download, start or
 	// stop that is still in progress.
-	commandRunning  bool
-	commandChecked  time.Time
-	commandBusy     bool
-	commandNote     string
-	commandPhase    commandPhase
+	commandRunning bool
+	commandChecked time.Time
+	commandBusy    bool
+	commandNote    string
+	commandPhase   commandPhase
 }
 
 // refresh rebuilds the index for the current search sources. A newer request
@@ -101,8 +101,8 @@ func (l *launcher) refresh(force bool) {
 	loadHistory := l.history == nil
 	go func() {
 		var entries []target
-		if options.StartMenu || options.UWP {
-			entries = prepareEntries(mergeStartApps(installedApps(options.StartMenu), options.UWP, cache))
+		if options.StartMenu || options.Desktop || options.UWP {
+			entries = prepareEntries(mergeStartApps(installedApps(options.StartMenu, options.Desktop), options.UWP, cache))
 		}
 		history := make(map[string]int64)
 		if loadHistory {
@@ -864,6 +864,8 @@ func sourceIcon(source string) func() *ui.SVG {
 	switch source {
 	case sourceStartMenu:
 		return lucide.PanelsTopLeft
+	case sourceDesktop:
+		return lucide.Monitor
 	case sourceAppsFolder:
 		return lucide.Boxes
 	case sourceDirect:
@@ -920,6 +922,8 @@ func sourceLabel(source string) string {
 	switch source {
 	case sourceStartMenu:
 		return "开始菜单"
+	case sourceDesktop:
+		return "桌面"
 	case sourceAppsFolder:
 		return "应用列表"
 	case sourceDirect:
@@ -937,6 +941,8 @@ func sourceDescription(source string) string {
 	switch source {
 	case sourceStartMenu:
 		return "此结果来自 Windows 开始菜单中的快捷方式。"
+	case sourceDesktop:
+		return "此结果来自个人或公共桌面上的快捷方式。"
 	case sourceAppsFolder:
 		return "此结果来自 Windows 已安装的打包应用列表。"
 	case sourceDirect:
@@ -972,7 +978,7 @@ func kindDescription(kind string) string {
 }
 
 func resultDetailTooltip(item target, visibleDetail string) string {
-	if item.Source != sourceStartMenu || item.TargetPath == "" {
+	if (item.Source != sourceStartMenu && item.Source != sourceDesktop) || item.TargetPath == "" {
 		return visibleDetail
 	}
 	tooltip := "快捷方式目标位置：" + item.TargetPath

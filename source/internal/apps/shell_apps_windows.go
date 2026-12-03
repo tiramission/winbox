@@ -30,7 +30,7 @@ var (
 	iidPersistFile = ole.NewGUID("{0000010B-0000-0000-C000-000000000046}")
 )
 
-// classifyShortcutTargets resolves each Start Menu link once and labels its
+// classifyShortcutTargets resolves each shortcut once and labels its
 // actual application type. AppUserModelID and WindowsApps targets are packaged apps.
 func classifyShortcutTargets(entries []Target) []Target {
 	if len(entries) == 0 {
@@ -81,6 +81,7 @@ func classifyShortcutTargets(entries []Target) []Target {
 		appID := findShellAppID(targetPath, arguments)
 		location, packaged := shortcutPackageLocation(appID, targetPath)
 		entries[i].TargetPath = targetPath
+		entries[i].arguments = arguments
 		if packaged {
 			entries[i].Kind = KindPackaged
 			entries[i].DetailPath = location

@@ -14,6 +14,7 @@ const (
 	kindFolder       = apps.KindFolder
 	kindAction       = apps.KindAction
 	sourceStartMenu  = apps.SourceStartMenu
+	sourceDesktop    = apps.SourceDesktop
 	sourceAppsFolder = apps.SourceAppsFolder
 	sourceDirect     = apps.SourceDirect
 	sourceEverything = apps.SourceEverything

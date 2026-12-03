@@ -19,18 +19,19 @@ import (
 
 // Kinds of launch targets.
 const (
-	KindApp               = "app"
-	KindURL               = "url"
-	KindPath              = "path"
-	KindUWP               = "uwp"
-	KindFile              = "file"
-	KindFolder            = "folder"
+	KindApp    = "app"
+	KindURL    = "url"
+	KindPath   = "path"
+	KindUWP    = "uwp"
+	KindFile   = "file"
+	KindFolder = "folder"
 	// KindAction is a launcher row that runs a WinBox command instead of
 	// opening a path.
 	KindAction            = "action"
 	KindTraditional       = KindApp
 	KindPackaged          = KindUWP
 	SourceStartMenu       = "start_menu"
+	SourceDesktop         = "desktop"
 	SourceAppsFolder      = "apps_folder"
 	SourceDirect          = "direct"
 	SourceEverything      = "everything"
@@ -45,43 +46,76 @@ type Target struct {
 	// Packaged apps keep Path as their shell activation ID and use their package
 	// install location here instead.
 	DetailPath string
-	// TargetPath is the resolved destination of a Start Menu shortcut.
+	// TargetPath is the resolved destination of a shortcut.
 	TargetPath string
+	arguments  string
 	Icon       *image.RGBA
 	Pinyin     string
 	Initials   string
 }
 
-// Installed lists Start Menu shortcuts, or nothing when the source is off.
-func Installed(includeStartMenu bool) []Target {
-	if !includeStartMenu {
-		return nil
+func Installed(includeStartMenu, includeDesktop bool) []Target {
+	var folders []shortcutFolder
+	if includeStartMenu {
+		folders = append(folders, shortcutFolder{windows.FOLDERID_StartMenu, SourceStartMenu}, shortcutFolder{windows.FOLDERID_CommonStartMenu, SourceStartMenu})
+	}
+	if includeDesktop {
+		folders = append(folders, shortcutFolder{windows.FOLDERID_Desktop, SourceDesktop}, shortcutFolder{windows.FOLDERID_PublicDesktop, SourceDesktop})
 	}
 	var entries []Target
 	seen := map[string]bool{}
-	for _, folder := range []*windows.KNOWNFOLDERID{windows.FOLDERID_StartMenu, windows.FOLDERID_CommonStartMenu} {
-		root, err := windows.KnownFolderPath(folder, 0)
+	for _, folder := range folders {
+		root, err := windows.KnownFolderPath(folder.id, 0)
 		if err != nil {
 			continue
 		}
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if folder.source == SourceDesktop && path != root {
+					return fs.SkipDir
+				}
 				return nil
 			}
 			extension := filepath.Ext(path)
-			if !strings.EqualFold(extension, ".lnk") || strings.EqualFold(filepath.Base(filepath.Dir(path)), "Startup") {
+			if !strings.EqualFold(extension, ".lnk") ||
+				(folder.source == SourceStartMenu && strings.EqualFold(filepath.Base(filepath.Dir(path)), "Startup")) {
 				return nil
 			}
 			name := strings.TrimSuffix(d.Name(), extension)
 			key := strings.ToLower(path)
 			if !seen[key] {
-				entries = append(entries, Target{Name: name, Path: path, Kind: KindTraditional, Source: SourceStartMenu})
+				entries = append(entries, Target{Name: name, Path: path, Kind: KindTraditional, Source: folder.source})
 				seen[key] = true
 			}
 			return nil
 		})
 	}
-	return classifyShortcutTargets(entries)
+	return dedupeDesktopShortcuts(classifyShortcutTargets(entries))
+}
+
+type shortcutFolder struct {
+	id     *windows.KNOWNFOLDERID
+	source string
+}
+
+func dedupeDesktopShortcuts(entries []Target) []Target {
+	type destination struct{ path, arguments string }
+	seen := make(map[destination]bool)
+	kept := entries[:0]
+	for _, entry := range entries {
+		if entry.TargetPath != "" {
+			key := destination{strings.ToLower(filepath.Clean(entry.TargetPath)), entry.arguments}
+			if entry.Source == SourceDesktop && seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		kept = append(kept, entry)
+	}
+	return kept
 }
 
 type startApp struct {
@@ -117,7 +151,14 @@ func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
 		return entries
 	}
 	positions := make(map[string]int, len(entries))
+	desktopApps := make(map[string]int)
 	for i, entry := range entries {
+		if entry.Source == SourceDesktop {
+			if entry.Kind == KindPackaged && strings.HasPrefix(strings.ToLower(entry.TargetPath), "shell:appsfolder\\") {
+				desktopApps[strings.ToLower(entry.TargetPath)] = i
+			}
+			continue
+		}
 		key := strings.ToLower(entry.Name)
 		if _, exists := positions[key]; !exists {
 			positions[key] = i
@@ -134,10 +175,17 @@ func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
 			}
 			continue
 		}
+		path := "shell:AppsFolder\\" + app.AppID
+		if index, exists := desktopApps[strings.ToLower(path)]; exists {
+			if entries[index].DetailPath == "" {
+				entries[index].DetailPath = app.InstallLocation
+			}
+			continue
+		}
 		positions[key] = len(entries)
 		entries = append(entries, Target{
 			Name:       app.Name,
-			Path:       "shell:AppsFolder\\" + app.AppID,
+			Path:       path,
 			Kind:       KindPackaged,
 			Source:     SourceAppsFolder,
 			DetailPath: app.InstallLocation,

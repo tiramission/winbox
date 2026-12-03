@@ -711,6 +711,14 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 							a.applySearch(next)
 						})
 					}},
+				{ID: "desktop", Title: "桌面快捷方式", Description: "个人和公共桌面顶层的 .lnk 快捷方式", Keywords: []string{"搜索源", "桌面", "desktop", "快捷方式"}, Leading: settingLeadingIcon(lucide.Monitor),
+					Build: func(c *ui.Context) {
+						a.settingSwitch(c, a.preferences.Search.Desktop, "桌面快捷方式", func(v bool) {
+							next := a.preferences
+							next.Search.Desktop = v
+							a.applySearch(next)
+						})
+					}},
 				{ID: "uwp", Title: "打包应用", Description: "索引 Windows 中已注册的打包应用", Keywords: []string{"搜索源", "uwp", "商店", "packaged", "打包应用"}, Leading: settingLeadingIcon(lucide.Boxes),
 					Build: func(c *ui.Context) {
 						a.settingSwitch(c, a.preferences.Search.UWP, "打包应用", func(v bool) {
