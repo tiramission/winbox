@@ -619,7 +619,15 @@ func (c *capture) showActions(s *selection, at image.Point) {
 		case s.problem != "":
 			extra = s.problem
 		}
-		ui.Box(ctx).Fill().Children(func() {
+		hint := ""
+		button := func(icon *ui.SVG, label string, selected bool, action func()) {
+			if annotateButton(ctx, icon, label, selected, action) {
+				hint = label
+			}
+		}
+		surface := ui.Box(ctx).Fill()
+		pointerX, _, _ := surface.PointerPosition()
+		surface.Children(func() {
 			ui.Column(ctx).Fill().Children(func() {
 				ui.Box(ctx).Width(toolbarWidth).Draw(func(p *ui.Painter, r ui.Rect) {
 					const radius float32 = 4
@@ -633,24 +641,32 @@ func (c *capture) showActions(s *selection, at image.Point) {
 							return
 						}
 						ui.Row(ctx).FillWidth().Center().Gap(2).Children(func() {
-							annotateButton(ctx, lucide.Undo2(), "撤销标注 (Ctrl+Z)", false, func() { c.undoAnnotation(s) })
-							annotateButton(ctx, lucide.Redo2(), "重做标注 (Ctrl+Shift+Z)", false, func() { c.redoAnnotation(s) })
+							button(lucide.Undo2(), "撤销标注 (Ctrl+Z)", false, func() { c.undoAnnotation(s) })
+							button(lucide.Redo2(), "重做标注 (Ctrl+Shift+Z)", false, func() { c.redoAnnotation(s) })
 							annotateSeparator(ctx)
 							for _, mapping := range []struct {
 								tool annotateTool
 								icon func() *ui.SVG
 							}{{toolRect, lucide.Square}, {toolEllipse, lucide.Circle}, {toolArrow, lucide.MoveUpRight}, {toolPen, lucide.Pencil}, {toolText, lucide.Type}, {toolMosaic, lucide.Grid3x3}} {
 								m := mapping
-								annotateButton(ctx, m.icon(), m.tool.label()+" ("+m.tool.hotkey()+")", s.tool == m.tool, func() { c.pickTool(s, m.tool) })
+								button(m.icon(), m.tool.label()+" ("+m.tool.hotkey()+")", s.tool == m.tool, func() { c.pickTool(s, m.tool) })
 							}
 							annotateSeparator(ctx)
 							col := annotateColors[s.color]
-							swatches := ui.Box(ctx).Size(24, 24).Radius(4).Center().Background(ui.Color{R: col.R, G: col.G, B: col.B, A: col.A}).Label("标注颜色 (Tab)：当前" + annotateColorNames[s.color])
+							colorHint := "标注颜色 (Tab)：当前" + annotateColorNames[s.color]
+							swatches := ui.ButtonBase(ctx).Size(24, 24).Radius(4).Center().Background(ui.Color{R: col.R, G: col.G, B: col.B, A: col.A}).Label(colorHint)
+							if swatches.Hovered() {
+								hint = colorHint
+							}
 							if swatches.Clicked() {
 								c.cycleColor(s)
 							}
 							strokeLabel := []string{"细", "中", "粗"}[s.stroke]
-							strokes := ui.Box(ctx).Size(24, 24).Radius(4).Center().Background(t.Text.Alpha(0.08)).Label("标注粗细 (1/2/3)：当前" + strokeLabel)
+							strokeHint := "标注粗细 (1/2/3)：当前" + strokeLabel
+							strokes := ui.ButtonBase(ctx).Size(24, 24).Radius(4).Center().Background(t.Text.Alpha(0.08)).Label(strokeHint)
+							if strokes.Hovered() {
+								hint = strokeHint
+							}
 							strokes.Children(func() {
 								components.Text(ctx, strokeLabel).FontSize(design.FontHint).TextColor(t.Text)
 							})
@@ -658,16 +674,25 @@ func (c *capture) showActions(s *selection, at image.Point) {
 								c.pickStroke(s, (s.stroke+1)%len(annotateStrokes))
 							}
 							annotateSeparator(ctx)
-							annotateButton(ctx, lucide.Copy(), "复制截图 (Ctrl+C)", false, func() { c.copy(s) })
-							annotateButton(ctx, lucide.Pin(), "贴图 (F2)", false, func() { c.pin(s) })
-							annotateButton(ctx, lucide.Maximize(), "全屏截图 (F)", false, func() { c.captureMonitor(s) })
-							annotateButton(ctx, lucide.Timer(), "延时 3 秒 (D)", false, func() { c.startDelay(s, 3) })
+							button(lucide.Copy(), "复制截图 (Ctrl+C)", false, func() { c.copy(s) })
+							button(lucide.Pin(), "贴图 (F2)", false, func() { c.pin(s) })
+							button(lucide.Maximize(), "全屏截图 (F)", false, func() { c.captureMonitor(s) })
+							button(lucide.Timer(), "延时 3 秒 (D)", false, func() { c.startDelay(s, 3) })
 							annotateSeparator(ctx)
-							annotateButton(ctx, lucide.X(), "取消截图 (Esc)", false, c.closeSelection)
+							button(lucide.X(), "取消截图 (Esc)", false, c.closeSelection)
 						})
 					})
 				})
-				if extra != "" {
+				if extra == "" && hint != "" {
+					width, _ := ctx.MeasureText(0, ui.Span{Text: hint, Size: design.FontHint})
+					width = min(float32(toolbarWidth-8), float32(math.Ceil(float64(width)))+20)
+					left := min(max(pointerX-width/2, 4), toolbarWidth-width-4)
+					ui.Box(ctx).Width(toolbarWidth).Height(28).Children(func() {
+						ui.Box(ctx).Absolute().Left(left).Top(2).Width(width).Padding(3, 10).Radius(4).Center().Background(t.Background).Children(func() {
+							components.Text(ctx, hint).FontSize(design.FontHint).TextColor(t.Text).SingleLine().Ellipsis("…")
+						})
+					})
+				} else if extra != "" {
 					ui.Box(ctx).Width(toolbarWidth).Height(30).Children(func() {
 						ui.Column(ctx).Fill().Center().Children(func() {
 							components.Text(ctx, extra).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
@@ -1106,7 +1131,7 @@ func (c *capture) annotateEditorRow(ctx *ui.Context, s *selection) {
 
 // annotateButton is one action-bar button; selected draws an accent fill so
 // the active tool and toggles read at a glance.
-func annotateButton(ctx *ui.Context, icon *ui.SVG, label string, selected bool, action func()) {
+func annotateButton(ctx *ui.Context, icon *ui.SVG, label string, selected bool, action func()) bool {
 	t := ctx.Theme()
 	b := ui.ButtonBase(ctx).Size(26, 26).Radius(4).Label(label)
 	b.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1124,9 +1149,11 @@ func annotateButton(ctx *ui.Context, icon *ui.SVG, label string, selected bool, 
 			components.Icon(ctx, icon).Size(15, 15).TextColor(t.Text)
 		})
 	})
+	hovered := b.Hovered()
 	if b.Clicked() {
 		action()
 	}
+	return hovered
 }
 
 func annotateSeparator(ctx *ui.Context) {
