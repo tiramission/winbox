@@ -138,7 +138,7 @@ func recentTargets(entries []target, history map[string]int64) []target {
 	}
 	var list []used
 	for _, entry := range entries {
-		if at := history[entry.Path]; at != 0 {
+		if at := entry.LastUsed(history); at != 0 {
 			list = append(list, used{entry, at})
 		}
 	}

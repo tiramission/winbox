@@ -49,9 +49,14 @@ type Target struct {
 	// TargetPath is the resolved destination of a shortcut.
 	TargetPath string
 	arguments  string
+	aliases    []targetAlias
 	Icon       *image.RGBA
 	Pinyin     string
 	Initials   string
+}
+
+type targetAlias struct {
+	name, path, pinyin, initials string
 }
 
 func Installed(includeStartMenu, includeDesktop bool) []Target {
@@ -93,7 +98,7 @@ func Installed(includeStartMenu, includeDesktop bool) []Target {
 			return nil
 		})
 	}
-	return dedupeDesktopShortcuts(classifyShortcutTargets(entries))
+	return classifyShortcutTargets(entries)
 }
 
 type shortcutFolder struct {
@@ -101,17 +106,26 @@ type shortcutFolder struct {
 	source string
 }
 
-func dedupeDesktopShortcuts(entries []Target) []Target {
-	type destination struct{ path, arguments string }
-	seen := make(map[destination]bool)
+func mergeTargetAliases(entries []Target) []Target {
+	type destination struct{ kind, path, arguments string }
+	seen := make(map[destination]int)
 	kept := entries[:0]
 	for _, entry := range entries {
-		if entry.TargetPath != "" {
-			key := destination{strings.ToLower(filepath.Clean(entry.TargetPath)), entry.arguments}
-			if entry.Source == SourceDesktop && seen[key] {
+		path := entry.TargetPath
+		if entry.Source == SourceAppsFolder {
+			path = entry.Path
+		}
+		if path != "" && (entry.Kind != KindPackaged || strings.HasPrefix(strings.ToLower(path), "shell:appsfolder\\")) {
+			key := destination{entry.Kind, strings.ToLower(filepath.Clean(path)), entry.arguments}
+			if index, exists := seen[key]; exists {
+				main := &kept[index]
+				main.aliases = append(main.aliases, targetAlias{name: entry.Name, path: entry.Path})
+				if main.DetailPath == "" {
+					main.DetailPath = entry.DetailPath
+				}
 				continue
 			}
-			seen[key] = true
+			seen[key] = len(kept)
 		}
 		kept = append(kept, entry)
 	}
@@ -144,45 +158,14 @@ type startAppCache struct {
 // a failed query keeps the stale list instead of dropping packaged results.
 func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
 	if !includeUWP {
-		return entries
+		return mergeTargetAliases(entries)
 	}
 	list := packagedApps(cache)
-	if len(list) == 0 {
-		return entries
-	}
-	positions := make(map[string]int, len(entries))
-	desktopApps := make(map[string]int)
-	for i, entry := range entries {
-		if entry.Source == SourceDesktop {
-			if entry.Kind == KindPackaged && strings.HasPrefix(strings.ToLower(entry.TargetPath), "shell:appsfolder\\") {
-				desktopApps[strings.ToLower(entry.TargetPath)] = i
-			}
-			continue
-		}
-		key := strings.ToLower(entry.Name)
-		if _, exists := positions[key]; !exists {
-			positions[key] = i
-		}
-	}
 	for _, app := range list {
 		if app.Name == "" || app.AppID == "" {
 			continue
 		}
-		key := strings.ToLower(app.Name)
-		if index, exists := positions[key]; exists {
-			if entries[index].Kind == KindPackaged && entries[index].DetailPath == "" {
-				entries[index].DetailPath = app.InstallLocation
-			}
-			continue
-		}
 		path := "shell:AppsFolder\\" + app.AppID
-		if index, exists := desktopApps[strings.ToLower(path)]; exists {
-			if entries[index].DetailPath == "" {
-				entries[index].DetailPath = app.InstallLocation
-			}
-			continue
-		}
-		positions[key] = len(entries)
 		entries = append(entries, Target{
 			Name:       app.Name,
 			Path:       path,
@@ -191,7 +174,7 @@ func MergeStartApps(entries []Target, includeUWP bool, cache Cache) []Target {
 			DetailPath: app.InstallLocation,
 		})
 	}
-	return entries
+	return mergeTargetAliases(entries)
 }
 
 // LastFetch reports when the packaged-app cache was written, zero when there is
@@ -241,6 +224,10 @@ func Prepare(entries []Target) []Target {
 			entries[i].Icon = winapi.ShellIcon(entries[i].Path)
 		}
 		entries[i].Pinyin, entries[i].Initials = pinyinKeys(entries[i].Name)
+		for index := range entries[i].aliases {
+			alias := &entries[i].aliases[index]
+			alias.pinyin, alias.initials = pinyinKeys(alias.name)
+		}
 	}
 	return entries
 }
@@ -390,10 +377,20 @@ func acronym(name string) string {
 // accepts a name that starts with it, so a stray letter does not pull in every
 // application whose name happens to contain it.
 func matchScore(item Target, query string) int {
-	lower := strings.ToLower(item.Name)
-	pinyinName, initials := item.Pinyin, item.Initials
-	if pinyinName == "" && containsHan(item.Name) {
-		pinyinName, initials = pinyinKeys(item.Name)
+	score := nameScore(item.Name, item.Pinyin, item.Initials, query)
+	for _, alias := range item.aliases {
+		if score == 100 {
+			break
+		}
+		score = max(score, nameScore(alias.name, alias.pinyin, alias.initials, query))
+	}
+	return score
+}
+
+func nameScore(name, pinyinName, initials, query string) int {
+	lower := strings.ToLower(name)
+	if pinyinName == "" && containsHan(name) {
+		pinyinName, initials = pinyinKeys(name)
 	}
 	if lower == query {
 		return 100
@@ -421,13 +418,21 @@ func matchScore(item Target, query string) int {
 			return 72
 		}
 	}
-	if acronym(item.Name) == query {
+	if acronym(name) == query {
 		return 70
 	}
 	if len([]rune(query)) > 1 && strings.Contains(lower, query) {
 		return 60
 	}
 	return 0
+}
+
+func (item Target) LastUsed(history map[string]int64) int64 {
+	at := history[item.Path]
+	for _, alias := range item.aliases {
+		at = max(at, history[alias.path])
+	}
+	return at
 }
 
 // Search ranks targets by name match, then by recent use when useHistory is
@@ -457,7 +462,7 @@ func Search(entries []Target, query string, history map[string]int64, useHistory
 			return x.score > y.score
 		}
 		if useHistory {
-			if a, b := history[x.item.Path], history[y.item.Path]; a != b {
+			if a, b := x.item.LastUsed(history), y.item.LastUsed(history); a != b {
 				return a > b
 			}
 		}

@@ -71,7 +71,9 @@ func classifyShortcutTargets(entries []Target) []Target {
 			continue
 		}
 		argumentBuffer := make([]uint16, 32768)
-		_, _ = callCOMMethod(unsafe.Pointer(link), 10, uintptr(unsafe.Pointer(&argumentBuffer[0])), uintptr(len(argumentBuffer)))
+		if _, err := callCOMMethod(unsafe.Pointer(link), 10, uintptr(unsafe.Pointer(&argumentBuffer[0])), uintptr(len(argumentBuffer))); err != nil {
+			continue
+		}
 		targetPath := windows.UTF16ToString(targetBuffer)
 		arguments := windows.UTF16ToString(argumentBuffer)
 		runtime.KeepAlive(path)
@@ -87,6 +89,9 @@ func classifyShortcutTargets(entries []Target) []Target {
 			entries[i].DetailPath = location
 			if appID != "" {
 				entries[i].TargetPath = "shell:AppsFolder\\" + appID
+				if strings.EqualFold(strings.Trim(strings.TrimSpace(arguments), "\""), entries[i].TargetPath) {
+					entries[i].arguments = ""
+				}
 			}
 		}
 	}
