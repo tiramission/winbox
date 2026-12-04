@@ -13,11 +13,23 @@ import (
 var user32 = windows.NewLazySystemDLL("user32.dll")
 var getForegroundWindow = user32.NewProc("GetForegroundWindow")
 var setForegroundWindow = user32.NewProc("SetForegroundWindow")
+var getShellWindow = user32.NewProc("GetShellWindow")
+var postWindowMessage = user32.NewProc("PostMessageW")
 var findWindow = user32.NewProc("FindWindowW")
 var enumWindows = user32.NewProc("EnumWindows")
 var getClassName = user32.NewProc("GetClassNameW")
 
 func ForegroundWindow() uintptr { value, _, _ := getForegroundWindow.Call(); return value }
+
+func CloseForegroundWindow() {
+	hwnd := ForegroundWindow()
+	shell, _, _ := getShellWindow.Call()
+	if hwnd != 0 && hwnd != shell {
+		const wmClose = 0x0010
+		postWindowMessage.Call(hwnd, wmClose, 0, 0)
+	}
+}
+
 func RestoreForeground(hwnd uintptr) {
 	if hwnd != 0 {
 		setForegroundWindow.Call(hwnd)

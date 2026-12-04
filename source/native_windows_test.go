@@ -158,6 +158,52 @@ func TestNativePinClickThrough(t *testing.T) {
 	}
 }
 
+func TestNativeCloseWindowHotkey(t *testing.T) {
+	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" {
+		t.Skip("requires WINBOX_NATIVE_SMOKE=1 in a desktop session")
+	}
+	closed := make(chan struct{})
+	var window *mygo.Window
+	var registerErr error
+	app := &application{preferences: config.Preferences{CommandHotkeys: config.DefaultCommandHotkeys()}}
+	mygo.RunOnMain(func() {
+		registerErr = app.registerCommandHotkey(config.CloseWindowHotkeyID, "Alt+Q")
+		if registerErr == nil {
+			window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox close hotkey test", Width: 320, Height: 220, Content: ui.View(func(*ui.Context) {})})
+			window.OnClosed(func() { close(closed) })
+			window.Focus()
+		}
+	})
+	if registerErr != nil {
+		t.Fatal(registerErr)
+	}
+	defer mygo.RunOnMain(func() { mygo.GlobalShortcut.Unregister("Alt+Q"); window.Destroy() })
+
+	keyboardEvent := windows.NewLazySystemDLL("user32.dll").NewProc("keybd_event")
+	const alt, q, keyUp = 0x12, 0x51, 2
+	if winapi.ForegroundWindow() != window.NativeHandle() {
+		keyboardEvent.Call(alt, 0, 0, 0)
+		keyboardEvent.Call(alt, 0, keyUp, 0)
+		mygo.RunOnMain(window.Focus)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for winapi.ForegroundWindow() != window.NativeHandle() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if winapi.ForegroundWindow() != window.NativeHandle() {
+		t.Fatal("test window did not receive foreground focus")
+	}
+	keyboardEvent.Call(alt, 0, 0, 0)
+	keyboardEvent.Call(q, 0, 0, 0)
+	keyboardEvent.Call(q, 0, keyUp, 0)
+	keyboardEvent.Call(alt, 0, keyUp, 0)
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Alt+Q did not close the test window")
+	}
+}
+
 func TestNativeHotkeyConflictPreservesOriginal(t *testing.T) {
 	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" {
 		t.Skip("requires WINBOX_NATIVE_SMOKE=1 in a desktop session")

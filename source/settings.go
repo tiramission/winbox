@@ -381,10 +381,15 @@ func (a *application) commandHotkeysView(c *ui.Context) {
 
 func (a *application) commandHotkeyRow(c *ui.Context, entry config.CommandHotkey) {
 	t := c.Theme()
-	builtIn := entry.ID == config.WindowsTerminalHotkeyID
+	builtIn := entry.ID == config.WindowsTerminalHotkeyID || entry.ID == config.CloseWindowHotkeyID
 	icon := lucide.Command
-	if builtIn {
+	detail := entry.Command
+	switch entry.ID {
+	case config.WindowsTerminalHotkeyID:
 		icon = lucide.Terminal
+	case config.CloseWindowHotkeyID:
+		icon = lucide.X
+		detail = "向当前前台窗口发送关闭请求"
 	}
 	ui.Column(c).Key(entry.ID).FillWidth().MinWidth(0).Padding(design.SpaceM, 0).Gap(design.SpaceXS).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
@@ -398,8 +403,8 @@ func (a *application) commandHotkeyRow(c *ui.Context, entry config.CommandHotkey
 						components.Text(c, "内置").FontSize(design.FontHint).TextColor(t.TextMuted).Shrink(0)
 					}
 				})
-				line := components.Text(c, entry.Command).FontSize(design.FontHint).TextColor(t.TextMuted).FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
-				components.Tooltip(c, line, entry.Command)
+				line := components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
+				components.Tooltip(c, line, detail)
 			})
 			design.Keycap(c, entry.Key).Shrink(0)
 			enabled := entry.Enabled
@@ -414,7 +419,7 @@ func (a *application) commandHotkeyRow(c *ui.Context, entry config.CommandHotkey
 				}
 				if builtIn {
 					if m.Item("恢复默认").Chosen() {
-						a.resetWindowsTerminalHotkey()
+						a.resetBuiltInHotkey(entry.ID)
 					}
 				} else if m.Item("删除").Chosen() {
 					a.deleteCommandHotkey(entry.ID)
@@ -441,10 +446,12 @@ func (a *application) commandHotkeyEditor(c *ui.Context, draft *config.CommandHo
 				components.Text(c, "名称").FontSize(design.FontHint).TextColor(t.TextMuted)
 				components.TextBox(c, &draft.Name, components.TextBoxOptions{}).Label("名称").Placeholder("例如：Windows 终端").FillWidth().MinWidth(0)
 			})
-			ui.Column(c).FillWidth().Gap(design.SpaceXS).Children(func() {
-				components.Text(c, "程序或命令").FontSize(design.FontHint).TextColor(t.TextMuted)
-				components.TextBox(c, &draft.Command, components.TextBoxOptions{}).Label("程序或命令").Placeholder("例如：wt -w 0 -F").FillWidth().MinWidth(0)
-			})
+			if draft.ID != config.CloseWindowHotkeyID {
+				ui.Column(c).FillWidth().Gap(design.SpaceXS).Children(func() {
+					components.Text(c, "程序或命令").FontSize(design.FontHint).TextColor(t.TextMuted)
+					components.TextBox(c, &draft.Command, components.TextBoxOptions{}).Label("程序或命令").Placeholder("例如：wt -w 0 -F").FillWidth().MinWidth(0)
+				})
+			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS).Children(func() {
 				components.Text(c, "快捷键").FontSize(design.FontHint).TextColor(t.TextMuted).Grow(1)
 				shortcutEditButton(c, draft.Key, a.recordingHotkey == draft.ID).OnClick(func() {
@@ -514,8 +521,12 @@ func (a *application) saveCommandHotkeyDraft() {
 	entry := *a.editingHotkey
 	entry.Name = strings.TrimSpace(entry.Name)
 	entry.Command = strings.TrimSpace(entry.Command)
-	if entry.Name == "" || entry.Key == "" || entry.Command == "" {
-		a.commandProblems[entry.ID] = "请填写名称、程序或命令，并录入快捷键。"
+	if entry.Name == "" || entry.Key == "" || (entry.Command == "" && entry.ID != config.CloseWindowHotkeyID) {
+		message := "请填写名称、程序或命令，并录入快捷键。"
+		if entry.ID == config.CloseWindowHotkeyID {
+			message = "请填写名称并录入快捷键。"
+		}
+		a.commandProblems[entry.ID] = message
 		if a.settings != nil {
 			a.settings.Invalidate()
 		}
@@ -605,10 +616,8 @@ func (a *application) toggleCommandHotkey(id string) {
 }
 
 func (a *application) deleteCommandHotkey(id string) {
-	for _, entry := range a.preferences.CommandHotkeys {
-		if entry.ID == id && entry.ID == config.WindowsTerminalHotkeyID {
-			return
-		}
+	if id == config.WindowsTerminalHotkeyID || id == config.CloseWindowHotkeyID {
+		return
 	}
 	next := a.preferences
 	next.CommandHotkeys = make([]config.CommandHotkey, 0, len(a.preferences.CommandHotkeys))
@@ -636,17 +645,25 @@ func (a *application) deleteCommandHotkey(id string) {
 	}
 }
 
-func (a *application) resetWindowsTerminalHotkey() {
-	entry := config.DefaultCommandHotkeys()[0]
+func (a *application) resetBuiltInHotkey(id string) {
+	for _, entry := range config.DefaultCommandHotkeys() {
+		if entry.ID == id {
+			a.restoreDefaultHotkey(entry)
+			return
+		}
+	}
+}
+
+func (a *application) restoreDefaultHotkey(entry config.CommandHotkey) {
 	if a.shortcutConflict(entry.Key, -1, entry.ID) {
-		a.commandProblems[entry.ID] = "Ctrl+T 已用于其他功能或命令。"
+		a.commandProblems[entry.ID] = entry.Key + " 已用于其他功能或命令。"
 		return
 	}
 	if err := a.applyCommandHotkey(entry); err != nil {
 		a.commandProblems[entry.ID] = "无法恢复默认：" + err.Error()
 	} else {
 		delete(a.commandProblems, entry.ID)
-		a.toastMessage, a.toastKind = "Windows 终端快捷键已恢复默认", "success"
+		a.toastMessage, a.toastKind = entry.Name+"快捷键已恢复默认", "success"
 	}
 	if a.settings != nil {
 		a.settings.Invalidate()

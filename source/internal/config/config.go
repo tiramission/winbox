@@ -43,6 +43,7 @@ type Feature struct {
 }
 
 const WindowsTerminalHotkeyID = "windows-terminal"
+const CloseWindowHotkeyID = "close-window"
 
 // CommandHotkey launches a configured program or shell command globally.
 type CommandHotkey struct {
@@ -53,23 +54,29 @@ type CommandHotkey struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// DefaultCommandHotkeys returns the built-in Windows Terminal shortcut.
+// DefaultCommandHotkeys returns the built-in global shortcuts.
 func DefaultCommandHotkeys() []CommandHotkey {
 	return []CommandHotkey{{
 		ID: WindowsTerminalHotkeyID, Name: "Windows 终端", Key: "Ctrl+T",
 		Command: "wt -w 0 -F", Enabled: true,
+	}, {
+		ID: CloseWindowHotkeyID, Name: "关闭当前窗口", Key: "Alt+Q", Enabled: true,
 	}}
 }
 
-// NormalizeCommandHotkeys keeps the built-in terminal shortcut available on
+// NormalizeCommandHotkeys keeps built-in shortcuts available on
 // upgrades while preserving user choices and custom entries.
 func NormalizeCommandHotkeys(hotkeys []CommandHotkey) []CommandHotkey {
+	present := make(map[string]bool, len(hotkeys))
 	for _, hotkey := range hotkeys {
-		if hotkey.ID == WindowsTerminalHotkeyID {
-			return hotkeys
+		present[hotkey.ID] = true
+	}
+	for _, entry := range DefaultCommandHotkeys() {
+		if !present[entry.ID] {
+			hotkeys = append(hotkeys, entry)
 		}
 	}
-	return append(hotkeys, DefaultCommandHotkeys()...)
+	return hotkeys
 }
 
 // SearchOptions picks which launcher sources are indexed and how many results

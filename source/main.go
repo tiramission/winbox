@@ -35,7 +35,7 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.8.5"
+const appVersion = "0.8.6"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
@@ -410,6 +410,10 @@ func (a *application) registerCommandHotkey(id, key string) error {
 func (a *application) executeCommandHotkey(id string) {
 	for _, entry := range a.preferences.CommandHotkeys {
 		if entry.ID == id && entry.Enabled {
+			if id == config.CloseWindowHotkeyID {
+				winapi.CloseForegroundWindow()
+				return
+			}
 			command, name := entry.Command, entry.Name
 			go a.runCommand(command, name)
 			return

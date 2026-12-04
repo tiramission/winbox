@@ -245,6 +245,22 @@ func TestPreferencesOverwriteAndReload(t *testing.T) {
 	}
 }
 
+func TestCloseWindowHotkeyAddedToExistingPreferences(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"commandHotkeys":[{"id":"windows-terminal","key":"Ctrl+Alt+T","enabled":false}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := prefs.CommandHotkeys
+	if len(entries) != 2 || entries[0].Key != "Ctrl+Alt+T" || entries[0].Enabled ||
+		entries[1].ID != config.CloseWindowHotkeyID || entries[1].Key != "Alt+Q" || !entries[1].Enabled {
+		t.Fatalf("upgraded shortcuts: %+v", entries)
+	}
+}
+
 func TestSettingsPagesRenderInBothThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
