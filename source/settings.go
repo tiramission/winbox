@@ -816,6 +816,12 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			}},
 		}},
 		{ID: categoryHotkeys, Title: "快捷键管理", Icon: lucide.Keyboard(), Groups: []components.SettingsGroup{
+			{ID: "hints", Items: []components.SettingsItem{
+				{ID: "shortcut-hints", Title: "快捷键提示", Description: "触发 WinBox 全局快捷键时，在屏幕底部显示按键和动作名称", Keywords: []string{"快捷键", "热键", "提示", "键帽"}, Leading: settingLeadingIcon(lucide.Keyboard),
+					Build: func(c *ui.Context) {
+						a.settingSwitch(c, !a.preferences.HideShortcutHints, "快捷键提示", a.updateShortcutHints)
+					}},
+			}},
 			{ID: "features", Title: "WinBox 功能", Items: []components.SettingsItem{
 				{ID: "launcher", Title: "快速运行", Description: "唤起应用搜索窗口", Keywords: []string{"快捷键", "热键", "快速运行", "launcher"}, Leading: settingLeadingIcon(lucide.Search), Build: func(c *ui.Context) { a.featureShortcut(c, 0) }},
 				{ID: "capture", Title: "截图贴图", Description: "开始屏幕框选", Keywords: []string{"快捷键", "热键", "截图", "capture"}, Leading: settingLeadingIcon(lucide.Scan), Build: func(c *ui.Context) { a.featureShortcut(c, 1) }},
@@ -981,6 +987,23 @@ func (a *application) applySearch(next config.Preferences) {
 	a.launcher.preferences = &a.preferences
 	a.launcher.refresh(false)
 	a.toastMessage, a.toastKind = "设置已保存", "success"
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) updateShortcutHints(show bool) {
+	next := a.preferences
+	next.HideShortcutHints = !show
+	if err := config.Save(a.path, next); err != nil {
+		a.toastMessage, a.toastKind = "无法保存设置："+err.Error(), "danger"
+	} else {
+		a.preferences = next
+		if !show {
+			a.shortcutHint.clear()
+		}
+		a.toastMessage, a.toastKind = "设置已保存", "success"
+	}
 	if a.settings != nil {
 		a.settings.Invalidate()
 	}

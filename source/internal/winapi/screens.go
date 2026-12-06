@@ -28,7 +28,25 @@ var (
 	bitBlt              = gdi32.NewProc("BitBlt")
 	flushGDI            = gdi32.NewProc("GdiFlush")
 	dwmFlush            = dwmapi.NewProc("DwmFlush")
+	monitorFromPoint    = user32.NewProc("MonitorFromPoint")
+	getMonitorInfo      = user32.NewProc("GetMonitorInfoW")
 )
+
+func MonitorWorkArea(point image.Point) image.Rectangle {
+	const nearest = 2
+	packed := uintptr(uint32(point.X)) | uintptr(uint32(point.Y))<<32
+	monitor, _, _ := monitorFromPoint.Call(packed, nearest)
+	info := struct {
+		size         uint32
+		bounds, work nativeRect
+		flags        uint32
+	}{}
+	info.size = uint32(unsafe.Sizeof(info))
+	if ok, _, _ := getMonitorInfo.Call(monitor, uintptr(unsafe.Pointer(&info))); ok != 0 {
+		return info.work.image()
+	}
+	return image.Rectangle{}
+}
 
 func FlushDesktopComposition() {
 	dwmFlush.Call()

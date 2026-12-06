@@ -120,6 +120,7 @@ type Preferences struct {
 	Welcome           bool              `json:"welcome"`
 	Magnifier         bool              `json:"magnifier"`
 	AutoUpdate        bool              `json:"autoUpdate"`
+	HideShortcutHints bool              `json:"hideShortcutHints,omitempty"`
 	HideResultDetails bool              `json:"hideResultDetails,omitempty"`
 	AnnotateColor     int               `json:"annotateColor"`
 	AnnotateStroke    int               `json:"annotateStroke"`

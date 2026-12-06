@@ -233,6 +233,7 @@ func TestPreferencesOverwriteAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Features[1] = config.Feature{Enabled: false, Key: "Ctrl+Shift+F2"}
+	p.HideShortcutHints = true
 	p.CommandHotkeys = append(p.CommandHotkeys, config.CommandHotkey{
 		ID: "custom-test", Name: "记事本", Key: "Ctrl+Alt+N", Command: "notepad.exe", Enabled: true,
 	})

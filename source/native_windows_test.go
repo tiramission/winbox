@@ -166,8 +166,14 @@ func TestNativeCloseWindowHotkey(t *testing.T) {
 	var window *mygo.Window
 	var registerErr error
 	app := &application{preferences: config.Preferences{CommandHotkeys: config.DefaultCommandHotkeys()}}
+	const testKey = "Ctrl+Alt+Shift+Q"
+	for index, entry := range app.preferences.CommandHotkeys {
+		if entry.ID == config.CloseWindowHotkeyID {
+			app.preferences.CommandHotkeys[index].Key = testKey
+		}
+	}
 	mygo.RunOnMain(func() {
-		registerErr = app.registerCommandHotkey(config.CloseWindowHotkeyID, "Alt+Q")
+		registerErr = app.registerCommandHotkey(config.CloseWindowHotkeyID, testKey)
 		if registerErr == nil {
 			window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox close hotkey test", Width: 320, Height: 220, Content: ui.View(func(*ui.Context) {})})
 			window.OnClosed(func() { close(closed) })
@@ -177,10 +183,14 @@ func TestNativeCloseWindowHotkey(t *testing.T) {
 	if registerErr != nil {
 		t.Fatal(registerErr)
 	}
-	defer mygo.RunOnMain(func() { mygo.GlobalShortcut.Unregister("Alt+Q"); window.Destroy() })
+	defer mygo.RunOnMain(func() {
+		mygo.GlobalShortcut.Unregister(testKey)
+		window.Destroy()
+		app.shortcutHint.clear()
+	})
 
 	keyboardEvent := windows.NewLazySystemDLL("user32.dll").NewProc("keybd_event")
-	const alt, q, keyUp = 0x12, 0x51, 2
+	const alt, control, shift, q, keyUp = 0x12, 0x11, 0x10, 0x51, 2
 	if winapi.ForegroundWindow() != window.NativeHandle() {
 		keyboardEvent.Call(alt, 0, 0, 0)
 		keyboardEvent.Call(alt, 0, keyUp, 0)
@@ -193,15 +203,37 @@ func TestNativeCloseWindowHotkey(t *testing.T) {
 	if winapi.ForegroundWindow() != window.NativeHandle() {
 		t.Fatal("test window did not receive foreground focus")
 	}
-	keyboardEvent.Call(alt, 0, 0, 0)
-	keyboardEvent.Call(q, 0, 0, 0)
-	keyboardEvent.Call(q, 0, keyUp, 0)
-	keyboardEvent.Call(alt, 0, keyUp, 0)
+	for _, key := range []uintptr{control, alt, shift, q} {
+		keyboardEvent.Call(key, 0, 0, 0)
+	}
+	for _, key := range []uintptr{q, shift, alt, control} {
+		keyboardEvent.Call(key, 0, keyUp, 0)
+	}
 	select {
 	case <-closed:
 	case <-time.After(2 * time.Second):
-		t.Fatal("Alt+Q did not close the test window")
+		t.Fatal("close shortcut did not close the test window")
 	}
+	var shown, inactive bool
+	mygo.RunOnMain(func() {
+		if hint := app.shortcutHint.window; hint != nil {
+			shown = hint.IsVisible() && hint.IgnoresMouseEvents()
+			inactive = winapi.ForegroundWindow() != hint.NativeHandle()
+		}
+	})
+	if !shown || !inactive {
+		t.Fatal("close shortcut did not show a non-activating shortcut hint")
+	}
+	expires := time.Now().Add(3 * time.Second)
+	for time.Now().Before(expires) {
+		var dismissed bool
+		mygo.RunOnMain(func() { dismissed = app.shortcutHint.window == nil })
+		if dismissed {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("shortcut hint did not close after fading out")
 }
 
 func TestNativeHotkeyConflictPreservesOriginal(t *testing.T) {

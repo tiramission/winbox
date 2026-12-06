@@ -35,7 +35,7 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.8.6"
+const appVersion = "0.8.7"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
@@ -63,6 +63,7 @@ type application struct {
 	guide            *mygo.Window
 	toastMessage     string
 	toastKind        string
+	shortcutHint     shortcutHint
 	launcher         launcher
 	screen           capture
 	update           updateState
@@ -135,6 +136,7 @@ func main() {
 		}
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.shortcutHint.clear()
 		if a.refreshCancel != nil {
 			a.refreshCancel()
 		}
@@ -395,11 +397,18 @@ func (a *application) register(i int, key string) error {
 		}
 		if i == 0 {
 			a.launcher.toggle()
+			a.showShortcutHint(key, "快速运行")
 			return
+		}
+		if a.shortcutHint.window != nil {
+			a.shortcutHint.clear()
+			winapi.FlushDesktopComposition()
 		}
 		if err := a.screen.begin(); err != nil {
 			a.reportCaptureError(err)
+			return
 		}
+		a.showShortcutHint(key, "截图")
 	})
 }
 
@@ -412,8 +421,10 @@ func (a *application) executeCommandHotkey(id string) {
 		if entry.ID == id && entry.Enabled {
 			if id == config.CloseWindowHotkeyID {
 				winapi.CloseForegroundWindow()
+				a.showShortcutHint(entry.Key, entry.Name)
 				return
 			}
+			a.showShortcutHint(entry.Key, entry.Name)
 			command, name := entry.Command, entry.Name
 			go a.runCommand(command, name)
 			return
