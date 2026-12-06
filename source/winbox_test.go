@@ -316,6 +316,22 @@ func TestFilteredTrayCleanupRequiresConfirmation(t *testing.T) {
 	}
 }
 
+func TestGeneralSettingsListsAllFeatureShortcuts(t *testing.T) {
+	p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := application{preferences: p}
+	app.settingsState.Category = categoryGeneral
+	tester := ui.NewTester(app.settingsView, 780, 660)
+	tester.Frame()
+	for _, title := range []string{"快速运行", "截图贴图", "贴图", "F2"} {
+		if !tester.HasText(title) {
+			t.Fatalf("general settings is missing %q", title)
+		}
+	}
+}
+
 func TestSettingsPagesRenderInBothThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))

@@ -72,6 +72,10 @@ func (a *application) settingsView(c *ui.Context) {
 		if ev.Key == ui.KeyEscape {
 			a.recording = 0
 			a.recordingHotkey = ""
+			if a.editingHotkey != nil && config.IsNativeCommandHotkey(a.editingHotkey.ID) {
+				a.editingHotkey = nil
+				a.editingNewHotkey = false
+			}
 			return
 		}
 		key := shortcutText(ev.Key, ev.Mods)
@@ -402,6 +406,9 @@ func (a *application) commandHotkeysView(c *ui.Context) {
 			a.commandHotkeyEditor(c, a.editingHotkey)
 		}
 		for _, entry := range a.preferences.CommandHotkeys {
+			if entry.ID == config.PinImageHotkeyID {
+				continue
+			}
 			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.7))
 			if a.editingHotkey != nil && a.editingHotkey.ID == entry.ID {
 				a.commandHotkeyEditor(c, a.editingHotkey)
@@ -545,6 +552,10 @@ func (a *application) recordCommandShortcut(key string) {
 	}
 	a.editingHotkey.Key = key
 	a.recordingHotkey = ""
+	if config.IsNativeCommandHotkey(a.editingHotkey.ID) {
+		a.saveCommandHotkeyDraft()
+		return
+	}
 	if a.settings != nil {
 		a.settings.Invalidate()
 	}
@@ -746,6 +757,17 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 							components.Button(c, "管理", components.ButtonGhost).Label("管理快捷键").OnClick(func() { a.openCategory(categoryHotkeys) })
 						})
 					}},
+				{ID: "shortcut-pin", Title: "贴图", Description: "贴出截图选区或剪贴板中的图片", Keywords: []string{"快捷键", "热键", "贴图", "pin"},
+					Build: func(c *ui.Context) {
+						ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
+							key := "F2"
+							if entry, ok := a.commandHotkeyEntry(config.PinImageHotkeyID); ok {
+								key = entry.Key
+							}
+							design.Keycap(c, key)
+							components.Button(c, "管理", components.ButtonGhost).Label("管理快捷键").OnClick(func() { a.openCategory(categoryHotkeys) })
+						})
+					}},
 			}},
 			{ID: "application", Title: "应用", Items: []components.SettingsItem{
 				{ID: "quit", Title: "退出 WinBox", Description: "关闭窗口并退出托盘程序", Keywords: []string{"退出", "关闭程序", "quit", "exit"},
@@ -869,6 +891,7 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 			{ID: "features", Title: "WinBox 功能", Items: []components.SettingsItem{
 				{ID: "launcher", Title: "快速运行", Description: "唤起应用搜索窗口", Keywords: []string{"快捷键", "热键", "快速运行", "launcher"}, Leading: settingLeadingIcon(lucide.Search), Build: func(c *ui.Context) { a.featureShortcut(c, 0) }},
 				{ID: "capture", Title: "截图贴图", Description: "开始屏幕框选", Keywords: []string{"快捷键", "热键", "截图", "capture"}, Leading: settingLeadingIcon(lucide.Scan), Build: func(c *ui.Context) { a.featureShortcut(c, 1) }},
+				{ID: "pin", Title: "贴图", Description: "贴出截图选区或剪贴板中的图片", Keywords: []string{"快捷键", "热键", "贴图", "pin"}, Leading: settingLeadingIcon(lucide.Pin), Build: func(c *ui.Context) { a.pinShortcut(c) }},
 			}},
 			{ID: "commands", Title: "程序与命令", Items: []components.SettingsItem{
 				{ID: "command-hotkeys", Title: "快捷键列表", Description: "使用全局快捷键启动程序或命令", Keywords: []string{"命令", "程序", "终端", "自定义快捷键", "wt"}, Content: func(c *ui.Context) { a.commandHotkeysView(c) }},
@@ -942,6 +965,40 @@ func (a *application) featureShortcut(c *ui.Context, index int) {
 			components.Text(c, problem).FontSize(design.FontHint).TextColor(c.Theme().Danger).Wrap()
 		}
 	})
+}
+
+func (a *application) pinShortcut(c *ui.Context) {
+	entry, ok := a.commandHotkeyEntry(config.PinImageHotkeyID)
+	if !ok {
+		return
+	}
+	ui.Column(c).Shrink(0).MaxWidth(180).AlignItems(ui.End).Gap(design.SpaceXS).Children(func() {
+		ui.Row(c).Gap(design.SpaceXS).AlignItems(ui.Center).Children(func() {
+			shortcutEditButton(c, entry.Key, a.recordingHotkey == entry.ID).OnClick(func() {
+				draft := entry
+				a.editingHotkey = &draft
+				a.editingNewHotkey = false
+				a.recording = 0
+				a.recordingHotkey = entry.ID
+				if a.settings != nil {
+					a.settings.Invalidate()
+				}
+			})
+			components.IconButton(c, lucide.RotateCcw(), "恢复默认快捷键", components.IconButtonPlain).OnClick(func() { a.resetBuiltInHotkey(entry.ID) })
+		})
+		if problem := a.commandProblems[entry.ID]; problem != "" {
+			components.Text(c, problem).FontSize(design.FontHint).TextColor(c.Theme().Danger).Wrap()
+		}
+	})
+}
+
+func (a *application) commandHotkeyEntry(id string) (config.CommandHotkey, bool) {
+	for _, entry := range a.preferences.CommandHotkeys {
+		if entry.ID == id {
+			return entry, true
+		}
+	}
+	return config.CommandHotkey{}, false
 }
 
 func shortcutEditButton(c *ui.Context, key string, recording bool) ui.Element {
