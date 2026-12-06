@@ -67,21 +67,27 @@ type screenFrame struct {
 	index   int
 }
 type selection struct {
-	frames     []screenFrame
-	taskbars   []winapi.TaskbarState
-	ready      bool
-	previous   uintptr
-	start      image.Point
-	region     image.Rectangle
-	dragging   bool
-	adjusting  bool
-	editStart  image.Point
-	editOrigin image.Rectangle
-	editHandle int
-	hasCursor  bool
-	cursor     image.Point
-	toolbar    *mygo.Window
-	problem    string
+	modeBar       *mygo.Window
+	pickWindow    bool
+	windowBusy    bool
+	windowProblem string
+	windowPixels  *image.RGBA
+	windowPicture *ui.Bitmap
+	frames        []screenFrame
+	taskbars      []winapi.TaskbarState
+	ready         bool
+	previous      uintptr
+	start         image.Point
+	region        image.Rectangle
+	dragging      bool
+	adjusting     bool
+	editStart     image.Point
+	editOrigin    image.Rectangle
+	editHandle    int
+	hasCursor     bool
+	cursor        image.Point
+	toolbar       *mygo.Window
+	problem       string
 	// annotation state; tool owns the pointer while it is not none.
 	tool        annotateTool
 	color       int
@@ -154,6 +160,7 @@ func (c *capture) begin() error {
 		winapi.PlacePixels(s.frames[i].window.NativeHandle(), s.frames[i].bounds)
 	}
 	s.taskbars = winapi.LowerTaskbars()
+	c.showCaptureModes(s, s.frames[active].bounds)
 	return nil
 }
 
@@ -163,6 +170,7 @@ func (c *capture) closeSelection() {
 		return
 	}
 	c.active = nil
+	c.closeCaptureModes(s)
 	if s.toolbar != nil {
 		s.toolbar.Destroy()
 	}
@@ -195,7 +203,10 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 		p.Image(f.picture, r, ui.FillBox)
 		cropped := s.region.Intersect(f.bounds)
 		shade := ui.Color{A: 135}
-		if cropped.Empty() {
+		if s.windowPicture != nil {
+			p.Fill(r, shade, 0)
+			p.Image(s.windowPicture, toRect(s.region), ui.FillBox)
+		} else if cropped.Empty() {
 			p.Fill(r, shade, 0)
 		} else {
 			left, right := float32(cropped.Min.X-f.bounds.Min.X)*dx, float32(cropped.Max.X-f.bounds.Min.X)*dx
@@ -284,7 +295,7 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 				p.Fill(inner, accent, handleSize/2-1)
 			}
 		}
-		if c.magnifier && s.hasCursor {
+		if c.magnifier && s.hasCursor && s.cursor.In(f.bounds) {
 			cx := r.X + float32(s.cursor.X-f.bounds.Min.X)*dx
 			cy := r.Y + float32(s.cursor.Y-f.bounds.Min.Y)*dy
 			const view, sample float32 = 96, 16
@@ -330,6 +341,9 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			// A countdown owns the screen until it fires or is cancelled.
 			return true
 		}
+		if s.pickWindow {
+			return c.handleWindowPick(s, f, ev)
+		}
 		if s.toolbar != nil {
 			if s.tool != toolNone {
 				// An annotation tool owns the pointer; selection gestures wait
@@ -340,7 +354,10 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			// must receive pointer events without becoming the active window.
 			// Otherwise a click outside the selection (including the taskbar)
 			// blurs the action bar and lets the shell change the z-order.
-			return c.adjustSelection(s, f, ev)
+			if s.windowPixels == nil {
+				return c.adjustSelection(s, f, ev)
+			}
+			return true
 		}
 		pointer := func() image.Point { return winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y) }
 		switch ev.Kind {
@@ -354,13 +371,6 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 		case ui.InputPointerMove:
 			s.cursor, s.hasCursor = pointer(), true
 			if !s.dragging {
-				// The pick phase lights up the top-level window under the cursor
-				// so a plain click can select it whole.
-				if rect, ok := winapi.WindowRectAt(pointer()); ok {
-					s.windowRect = rect
-				} else {
-					s.windowRect = image.Rectangle{}
-				}
 				for _, frame := range s.frames {
 					frame.window.Invalidate()
 				}
@@ -376,11 +386,8 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			if !ev.Canceled {
 				end := pointer()
 				s.region = selectionBounds(s.start, end).Intersect(s.desktopBounds())
-				// A click that barely moved picks the highlighted window whole.
-				if delta := end.Sub(s.start); !s.windowRect.Empty() && abs(delta.X) <= 4 && abs(delta.Y) <= 4 {
-					s.region = s.windowRect.Intersect(s.desktopBounds())
-				}
 				if !s.region.Empty() {
+					c.closeCaptureModes(s)
 					s.hasCursor = false
 					s.windowRect = image.Rectangle{}
 					c.showActions(s, end)
@@ -597,7 +604,6 @@ func (c *capture) showActions(s *selection, at image.Point) {
 			}
 			ctx.OnShortcut(ui.Ctrl, ui.KeyZ, func() { c.undoAnnotation(s) })
 			ctx.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyZ, func() { c.redoAnnotation(s) })
-			ctx.OnShortcut(0, ui.KeyF, func() { c.captureMonitor(s) })
 			ctx.OnShortcut(0, ui.KeyD, func() { c.startDelay(s, 3) })
 			for _, adjust := range []struct {
 				key    ui.Key
@@ -676,7 +682,6 @@ func (c *capture) showActions(s *selection, at image.Point) {
 							annotateSeparator(ctx)
 							button(lucide.Copy(), "复制截图 (Ctrl+C)", false, func() { c.copy(s) })
 							button(lucide.Pin(), "贴图 (F2)", false, func() { c.pin(s) })
-							button(lucide.Maximize(), "全屏截图 (F)", false, func() { c.captureMonitor(s) })
 							button(lucide.Timer(), "延时 3 秒 (D)", false, func() { c.startDelay(s, 3) })
 							annotateSeparator(ctx)
 							button(lucide.X(), "取消截图 (Esc)", false, c.closeSelection)
@@ -812,7 +817,7 @@ func (c *capture) copy(s *selection) {
 	}
 	c.commitText(s)
 	var data bytes.Buffer
-	err := png.Encode(&data, flatten(s.region, s.frames, s.annotations))
+	err := png.Encode(&data, s.outputImage())
 	if err == nil {
 		err = mygo.Clipboard.WriteImage(data.Bytes())
 	}
@@ -832,7 +837,8 @@ func (c *capture) pin(s *selection) {
 	}
 	c.commitText(s)
 	region := s.region
-	bitmap := ui.NewBitmap(flatten(region, s.frames, s.annotations))
+	bitmap := ui.NewBitmap(s.outputImage())
+	transparent := s.windowPixels != nil
 	original := region
 	c.closeSelection()
 	pin := &pinWindow{}
@@ -885,10 +891,15 @@ func (c *capture) pin(s *selection) {
 			})
 		})
 	}
-	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Content: ui.View(func(ctx *ui.Context) {
+	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: transparent, Content: ui.View(func(ctx *ui.Context) {
 		theme.Apply(ctx)
 		t := ctx.Theme()
-		frame := ui.Box(ctx).Fill().BorderWidth(1).BorderColor(t.Text.Alpha(0.18))
+		frame := ui.Box(ctx).Fill()
+		if transparent {
+			ctx.Root().Background(ui.Transparent)
+		} else {
+			frame.BorderWidth(1).BorderColor(t.Text.Alpha(0.18))
+		}
 		through := w.IgnoresMouseEvents()
 		if through {
 			frame.BorderColor(t.Accent.Alpha(0.9))
@@ -1059,7 +1070,7 @@ func guideColor(accent ui.Color) ui.Color {
 // nudge moves the selection by one pixel, or resizes it from the bottom-right
 // when resize is set.
 func (c *capture) nudge(s *selection, dx, dy int, resize bool) {
-	if s == nil || s.region.Empty() || s.delay != nil || s.dragging || s.draftFlat != nil {
+	if s == nil || s.region.Empty() || s.windowPixels != nil || s.delay != nil || s.dragging || s.draftFlat != nil {
 		return
 	}
 	next := s.region
@@ -1295,32 +1306,6 @@ func (c *capture) invalidateCapture(s *selection) {
 	c.raiseSelection(s)
 }
 
-func (c *capture) captureMonitor(s *selection) {
-	if s.delay != nil || s.dragging {
-		return
-	}
-	s.delay = nil
-	s.text = nil
-	s.draftFlat, s.draftPicture, s.draftPoints = nil, nil, nil
-	cursor := winapi.CursorPosition()
-	for i, f := range s.frames {
-		if cursor.In(f.bounds) {
-			s.region = f.bounds
-			_ = i
-			break
-		}
-	}
-	if s.region.Empty() {
-		return
-	}
-	c.invalidateCapture(s)
-	c.positionToolbar(s)
-	c.raiseSelection(s)
-	if s.toolbar != nil {
-		s.toolbar.Invalidate()
-	}
-}
-
 // startDelay begins a countdown that ends in a full-monitor capture of the
 // monitor under the cursor. Another press with a new duration reschedules.
 func (c *capture) startDelay(s *selection, seconds int) {
@@ -1394,6 +1379,7 @@ func (c *capture) finishDelay(s *selection, target int) {
 		pixels[index] = fresh
 	}
 	if s.problem == "" {
+		s.windowPixels, s.windowPicture = nil, nil
 		for index := range s.frames {
 			frame := &s.frames[index]
 			frame.pixels = pixels[index]
@@ -1455,13 +1441,6 @@ func (c *capture) refreshTextEditor(s *selection) {
 		c.positionToolbar(s)
 		s.toolbar.Invalidate()
 	}
-}
-
-func abs(value int) int {
-	if value < 0 {
-		return -value
-	}
-	return value
 }
 
 // toolbarWidth is the fixed width of the single-row action bar.
@@ -1594,7 +1573,11 @@ func (s *selection) mosaicBlockColor(key image.Point) color.RGBA {
 	}
 	var sr, sg, sb, sa uint64
 	n := uint64(0)
-	for _, f := range s.frames {
+	frames := s.frames
+	if s.windowPixels != nil {
+		frames = []screenFrame{{bounds: s.windowPixels.Bounds(), pixels: s.windowPixels}}
+	}
+	for _, f := range frames {
 		part := image.Rect(key.X, key.Y, key.X+mosaicBlock, key.Y+mosaicBlock).Intersect(f.bounds)
 		if part.Empty() {
 			continue

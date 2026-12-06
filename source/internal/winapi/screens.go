@@ -138,6 +138,16 @@ type bitmapHeader struct {
 }
 
 func Grab(r image.Rectangle) (*image.RGBA, error) {
+	return grabPixels(r, func(dc, screen uintptr) error {
+		const captureBlt = 0x40cc0020
+		if ok, _, err := bitBlt.Call(dc, 0, 0, uintptr(r.Dx()), uintptr(r.Dy()), screen, uintptr(r.Min.X), uintptr(r.Min.Y), captureBlt); ok == 0 {
+			return fmt.Errorf("读取桌面像素：%w", err)
+		}
+		return nil
+	})
+}
+
+func grabPixels(r image.Rectangle, render func(dc, screen uintptr) error) (*image.RGBA, error) {
 	screen, _, err := getDC.Call(0)
 	if screen == 0 {
 		return nil, fmt.Errorf("打开桌面设备：%w", err)
@@ -160,10 +170,8 @@ func Grab(r image.Rectangle) (*image.RGBA, error) {
 		return nil, fmt.Errorf("选取截图位图：%w", err)
 	}
 	defer selectObject.Call(dc, original)
-	const captureBlt = 0x40cc0020
-	ok, _, err := bitBlt.Call(dc, 0, 0, uintptr(r.Dx()), uintptr(r.Dy()), screen, uintptr(r.Min.X), uintptr(r.Min.Y), captureBlt)
-	if ok == 0 {
-		return nil, fmt.Errorf("读取桌面像素：%w", err)
+	if err := render(dc, screen); err != nil {
+		return nil, err
 	}
 	flushGDI.Call()
 	img := image.NewRGBA(r)

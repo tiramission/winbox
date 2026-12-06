@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"image"
 	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1010,6 +1012,41 @@ func TestAnnotationUndoRedo(t *testing.T) {
 	s.redo = nil
 	if len(s.redo) != 0 {
 		t.Fatal("a new annotation kept the redo stack")
+	}
+}
+
+func TestWindowCapturePNGPreservesTransparentCorners(t *testing.T) {
+	bounds := image.Rect(-40, 20, 0, 60)
+	pixels := image.NewRGBA(bounds)
+	for ypos := bounds.Min.Y; ypos < bounds.Max.Y; ypos++ {
+		for xpos := bounds.Min.X; xpos < bounds.Max.X; xpos++ {
+			pixels.SetRGBA(xpos, ypos, color.RGBA{R: 255, A: 255})
+		}
+	}
+	for _, corner := range []image.Point{bounds.Min, {bounds.Max.X - 1, bounds.Min.Y}, {bounds.Min.X, bounds.Max.Y - 1}, bounds.Max.Sub(image.Pt(1, 1))} {
+		pixels.SetRGBA(corner.X, corner.Y, color.RGBA{})
+	}
+	ink := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	ink.SetRGBA(0, 0, color.RGBA{G: 255, A: 255})
+	capture := selection{
+		region: bounds, windowPixels: pixels,
+		annotations: []annotation{{flat: ink, flatOrigin: bounds.Min}},
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, capture.outputImage()); err != nil {
+		t.Fatal(err)
+	}
+	output, err := png.Decode(&encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, corner := range []image.Point{{0, 0}, {39, 0}, {0, 39}, {39, 39}} {
+		if _, _, _, alpha := output.At(corner.X, corner.Y).RGBA(); alpha != 0 {
+			t.Fatalf("corner %v is opaque: %d", corner, alpha)
+		}
+	}
+	if _, _, _, alpha := output.At(20, 20).RGBA(); alpha != 0xffff {
+		t.Fatalf("center opacity = %d", alpha)
 	}
 }
 

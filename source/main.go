@@ -404,6 +404,10 @@ func (a *application) register(i int, key string) error {
 			a.shortcutHint.clear()
 			winapi.FlushDesktopComposition()
 		}
+		if a.screen.active != nil {
+			a.screen.closeSelection()
+			return
+		}
 		if err := a.screen.begin(); err != nil {
 			a.reportCaptureError(err)
 			return
