@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- README 补充托盘菜单、应用列表和托盘生命周期说明；AGENTS.md 要求用户可见改动及时记入 CHANGELOG。
+
 ## [0.9.0] - 2026-12-07
 
 ### Added
