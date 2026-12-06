@@ -44,6 +44,11 @@ type Feature struct {
 
 const WindowsTerminalHotkeyID = "windows-terminal"
 const CloseWindowHotkeyID = "close-window"
+const PinImageHotkeyID = "pin-image"
+
+func IsNativeCommandHotkey(id string) bool {
+	return id == CloseWindowHotkeyID || id == PinImageHotkeyID
+}
 
 // CommandHotkey launches a configured program or shell command globally.
 type CommandHotkey struct {
@@ -61,6 +66,8 @@ func DefaultCommandHotkeys() []CommandHotkey {
 		Command: "wt -w 0 -F", Enabled: true,
 	}, {
 		ID: CloseWindowHotkeyID, Name: "关闭当前窗口", Key: "Alt+Q", Enabled: true,
+	}, {
+		ID: PinImageHotkeyID, Name: "贴图", Key: "F2", Enabled: true,
 	}}
 }
 
@@ -116,23 +123,24 @@ var FileLimitChoices = []int{3, 5, 8}
 
 // Preferences is everything WinBox keeps between launches.
 type Preferences struct {
-	Startup           bool              `json:"startup"`
-	Welcome           bool              `json:"welcome"`
-	Magnifier         bool              `json:"magnifier"`
-	AutoUpdate        bool              `json:"autoUpdate"`
-	HideShortcutHints bool              `json:"hideShortcutHints,omitempty"`
-	HideResultDetails bool              `json:"hideResultDetails,omitempty"`
-	AnnotateColor     int               `json:"annotateColor"`
-	AnnotateStroke    int               `json:"annotateStroke"`
-	PinKeepZoom       bool              `json:"pinKeepZoom,omitempty"`
-	SkippedVersion    string            `json:"skippedVersion"`
-	LastCheck         int64             `json:"lastCheck"`
-	Search            SearchOptions     `json:"search"`
-	Everything        EverythingOptions `json:"everything"`
-	AppRefreshSeconds int               `json:"appRefreshSeconds"`
-	AppRefreshHours   int               `json:"appRefreshHours,omitempty"` // Legacy setting, migrated by Load.
-	Features          [2]Feature        `json:"features"`
-	CommandHotkeys    []CommandHotkey   `json:"commandHotkeys"`
+	Startup               bool              `json:"startup"`
+	Welcome               bool              `json:"welcome"`
+	Magnifier             bool              `json:"magnifier"`
+	DisableSmartSelection bool              `json:"disableSmartSelection,omitempty"`
+	AutoUpdate            bool              `json:"autoUpdate"`
+	HideShortcutHints     bool              `json:"hideShortcutHints,omitempty"`
+	HideResultDetails     bool              `json:"hideResultDetails,omitempty"`
+	AnnotateColor         int               `json:"annotateColor"`
+	AnnotateStroke        int               `json:"annotateStroke"`
+	PinKeepZoom           bool              `json:"pinKeepZoom,omitempty"`
+	SkippedVersion        string            `json:"skippedVersion"`
+	LastCheck             int64             `json:"lastCheck"`
+	Search                SearchOptions     `json:"search"`
+	Everything            EverythingOptions `json:"everything"`
+	AppRefreshSeconds     int               `json:"appRefreshSeconds"`
+	AppRefreshHours       int               `json:"appRefreshHours,omitempty"` // Legacy setting, migrated by Load.
+	Features              [2]Feature        `json:"features"`
+	CommandHotkeys        []CommandHotkey   `json:"commandHotkeys"`
 }
 
 // DefaultFeatures are the shortcuts WinBox ships with.

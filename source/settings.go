@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"time"
 
@@ -388,7 +389,7 @@ func (a *application) commandHotkeysView(c *ui.Context) {
 
 func (a *application) commandHotkeyRow(c *ui.Context, entry config.CommandHotkey) {
 	t := c.Theme()
-	builtIn := entry.ID == config.WindowsTerminalHotkeyID || entry.ID == config.CloseWindowHotkeyID
+	builtIn := entry.ID == config.WindowsTerminalHotkeyID || config.IsNativeCommandHotkey(entry.ID)
 	icon := lucide.Command
 	detail := entry.Command
 	switch entry.ID {
@@ -397,6 +398,9 @@ func (a *application) commandHotkeyRow(c *ui.Context, entry config.CommandHotkey
 	case config.CloseWindowHotkeyID:
 		icon = lucide.X
 		detail = "向当前前台窗口发送关闭请求"
+	case config.PinImageHotkeyID:
+		icon = lucide.Pin
+		detail = "贴出当前截图选区或剪贴板中的图片"
 	}
 	ui.Column(c).Key(entry.ID).FillWidth().MinWidth(0).Padding(design.SpaceM, 0).Gap(design.SpaceXS).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
@@ -453,7 +457,7 @@ func (a *application) commandHotkeyEditor(c *ui.Context, draft *config.CommandHo
 				components.Text(c, "名称").FontSize(design.FontHint).TextColor(t.TextMuted)
 				components.TextBox(c, &draft.Name, components.TextBoxOptions{}).Label("名称").Placeholder("例如：Windows 终端").FillWidth().MinWidth(0)
 			})
-			if draft.ID != config.CloseWindowHotkeyID {
+			if !config.IsNativeCommandHotkey(draft.ID) {
 				ui.Column(c).FillWidth().Gap(design.SpaceXS).Children(func() {
 					components.Text(c, "程序或命令").FontSize(design.FontHint).TextColor(t.TextMuted)
 					components.TextBox(c, &draft.Command, components.TextBoxOptions{}).Label("程序或命令").Placeholder("例如：wt -w 0 -F").FillWidth().MinWidth(0)
@@ -528,9 +532,9 @@ func (a *application) saveCommandHotkeyDraft() {
 	entry := *a.editingHotkey
 	entry.Name = strings.TrimSpace(entry.Name)
 	entry.Command = strings.TrimSpace(entry.Command)
-	if entry.Name == "" || entry.Key == "" || (entry.Command == "" && entry.ID != config.CloseWindowHotkeyID) {
+	if entry.Name == "" || entry.Key == "" || (entry.Command == "" && !config.IsNativeCommandHotkey(entry.ID)) {
 		message := "请填写名称、程序或命令，并录入快捷键。"
-		if entry.ID == config.CloseWindowHotkeyID {
+		if config.IsNativeCommandHotkey(entry.ID) {
 			message = "请填写名称并录入快捷键。"
 		}
 		a.commandProblems[entry.ID] = message
@@ -597,6 +601,10 @@ func (a *application) applyCommandHotkey(entry config.CommandHotkey) error {
 	} else {
 		a.commandKeys[entry.ID] = newKey
 	}
+	a.screen.pinKey = a.commandKeys[config.PinImageHotkeyID]
+	if session := a.screen.active; session != nil && session.toolbar != nil {
+		session.toolbar.Invalidate()
+	}
 	return nil
 }
 
@@ -623,7 +631,7 @@ func (a *application) toggleCommandHotkey(id string) {
 }
 
 func (a *application) deleteCommandHotkey(id string) {
-	if id == config.WindowsTerminalHotkeyID || id == config.CloseWindowHotkeyID {
+	if id == config.WindowsTerminalHotkeyID || config.IsNativeCommandHotkey(id) {
 		return
 	}
 	next := a.preferences
@@ -810,6 +818,10 @@ func (a *application) settingsCategories(c *ui.Context) []components.SettingsCat
 					Build: func(c *ui.Context) { a.featureSwitch(c, 1) }},
 				{ID: "magnifier", Title: "放大镜", Description: "框选时在光标旁显示放大视图", Keywords: []string{"放大镜", "magnifier"},
 					Build: func(c *ui.Context) { a.settingSwitch(c, a.preferences.Magnifier, "放大镜", a.updateMagnifier) }},
+				{ID: "smart-selection", Title: "智能选中元素", Description: "区域截图时高亮光标下的窗口或原生控件，单击选取", Keywords: []string{"智能", "窗口", "元素", "区域截图"},
+					Build: func(c *ui.Context) {
+						a.settingSwitch(c, !a.preferences.DisableSmartSelection, "智能选中元素", a.updateSmartSelection)
+					}},
 			}},
 			{ID: "annotate", Title: "标注", Items: []components.SettingsItem{
 				{ID: "annotate-color", Title: "默认颜色", Description: "标注工具的初始颜色", Keywords: []string{"标注", "颜色", "默认", "红", "黄", "蓝", "白"},
@@ -1148,6 +1160,25 @@ func (a *application) updateFeature(i int, entry config.Feature) {
 		}
 	}
 	a.syncTray()
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
+}
+
+func (a *application) updateSmartSelection(enabled bool) {
+	next := a.preferences
+	next.DisableSmartSelection = !enabled
+	if err := config.Save(a.path, next); err != nil {
+		a.toastMessage, a.toastKind = "无法保存设置："+err.Error(), "danger"
+	} else {
+		a.preferences = next
+		a.screen.disableSmartSelection = !enabled
+		if session := a.screen.active; session != nil && !session.pickWindow && !enabled {
+			session.windowRect = image.Rectangle{}
+			a.screen.invalidateSelection(session)
+		}
+		a.toastMessage, a.toastKind = "设置已保存", "success"
+	}
 	if a.settings != nil {
 		a.settings.Invalidate()
 	}

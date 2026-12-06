@@ -28,13 +28,15 @@ import (
 const pinHintDuration = 600 * time.Millisecond
 
 type capture struct {
-	active    *selection
-	pins      []*pinWindow
-	magnifier bool
+	active                *selection
+	pins                  []*pinWindow
+	magnifier             bool
+	disableSmartSelection bool
 	// annotation defaults from settings.
 	annotateColor  int
 	annotateStroke int
 	pinKeepZoom    bool
+	pinKey         string
 	// changed reports a pin was added or removed, so the tray menu can follow.
 	changed func()
 }
@@ -70,6 +72,7 @@ type selection struct {
 	modeBar       *mygo.Window
 	pickWindow    bool
 	windowBusy    bool
+	windowOptions []winapi.CaptureWindow
 	windowProblem string
 	windowPixels  *image.RGBA
 	windowPicture *ui.Bitmap
@@ -345,6 +348,12 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			return c.handleWindowPick(s, f, ev)
 		}
 		if s.toolbar != nil {
+			if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
+				point := winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y)
+				if !point.In(s.region) {
+					c.keepToolbarVisible(s)
+				}
+			}
 			if s.tool != toolNone {
 				// An annotation tool owns the pointer; selection gestures wait
 				// until it is switched off.
@@ -366,11 +375,17 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 				return false
 			}
 			s.start = pointer()
+			if !c.disableSmartSelection {
+				s.windowRect = winapi.CaptureElementAt(s.start)
+			}
 			s.cursor, s.hasCursor = s.start, true
 			s.dragging = true
 		case ui.InputPointerMove:
 			s.cursor, s.hasCursor = pointer(), true
 			if !s.dragging {
+				if !c.disableSmartSelection {
+					s.windowRect = winapi.CaptureElementAt(s.cursor)
+				}
 				for _, frame := range s.frames {
 					frame.window.Invalidate()
 				}
@@ -385,7 +400,7 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			s.region = image.Rectangle{}
 			if !ev.Canceled {
 				end := pointer()
-				s.region = selectionBounds(s.start, end).Intersect(s.desktopBounds())
+				s.region = regionCaptureBounds(s.start, end, s.windowRect, !c.disableSmartSelection).Intersect(s.desktopBounds())
 				if !s.region.Empty() {
 					c.closeCaptureModes(s)
 					s.hasCursor = false
@@ -404,6 +419,15 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 }
 
 func selectionBounds(a, b image.Point) image.Rectangle { return image.Rect(a.X, a.Y, b.X, b.Y) }
+
+func regionCaptureBounds(start, end image.Point, candidate image.Rectangle, smart bool) image.Rectangle {
+	const clickSlop = 4
+	delta := end.Sub(start)
+	if smart && start.In(candidate) && delta.In(image.Rect(-clickSlop, -clickSlop, clickSlop+1, clickSlop+1)) {
+		return candidate
+	}
+	return selectionBounds(start, end)
+}
 
 const (
 	selectionHandleCount = 8
@@ -577,7 +601,6 @@ func (c *capture) showActions(s *selection, at image.Point) {
 		theme.Apply(ctx)
 		ctx.Root().Background(ui.Transparent)
 		ctx.OnShortcut(ui.Ctrl, ui.KeyC, func() { c.copy(s) })
-		ctx.OnShortcut(0, ui.KeyF2, func() { c.pin(s) })
 		if s.text == nil {
 			ctx.OnShortcut(0, ui.KeyEscape, func() { c.escapeCapture(s) })
 			for _, step := range []struct {
@@ -681,7 +704,11 @@ func (c *capture) showActions(s *selection, at image.Point) {
 							}
 							annotateSeparator(ctx)
 							button(lucide.Copy(), "复制截图 (Ctrl+C)", false, func() { c.copy(s) })
-							button(lucide.Pin(), "贴图 (F2)", false, func() { c.pin(s) })
+							pinLabel := "贴图"
+							if c.pinKey != "" {
+								pinLabel += " (" + c.pinKey + ")"
+							}
+							button(lucide.Pin(), pinLabel, false, func() { c.pin(s) })
 							button(lucide.Timer(), "延时 3 秒 (D)", false, func() { c.startDelay(s, 3) })
 							annotateSeparator(ctx)
 							button(lucide.X(), "取消截图 (Esc)", false, c.closeSelection)
@@ -762,25 +789,32 @@ func (c *capture) positionToolbar(s *selection) {
 }
 
 func (c *capture) positionToolbarAt(s *selection, at image.Point) {
-	size := toolbarSize(s)
 	for _, f := range s.frames {
 		if !at.In(f.bounds) {
 			continue
 		}
-		hwnd := s.toolbar.NativeHandle()
-		winapi.PlacePixels(hwnd, image.Rect(f.bounds.Min.X, f.bounds.Min.Y, f.bounds.Min.X+size.X, f.bounds.Min.Y+size.Y))
-		s.toolbar.SetSize(size.X, size.Y)
-		size := winapi.WindowPixels(hwnd).Size()
-		x := s.region.Min.X + (s.region.Dx()-size.X)/2
-		y := s.region.Max.Y + 10
-		if y+size.Y > f.bounds.Max.Y {
-			y = s.region.Min.Y - size.Y - 10
-		}
-		x = min(max(x, f.bounds.Min.X), max(f.bounds.Min.X, f.bounds.Max.X-size.X))
-		y = min(max(y, f.bounds.Min.Y), max(f.bounds.Min.Y, f.bounds.Max.Y-size.Y))
-		winapi.PlacePixels(hwnd, image.Rectangle{Min: image.Pt(x, y), Max: image.Pt(x, y).Add(size)})
+		dpi := int(winapi.DPIForWindow(f.window.NativeHandle()))
+		bounds := toolbarBounds(s.region, f.bounds, toolbarSize(s), dpi)
+		winapi.PlacePixels(s.toolbar.NativeHandle(), bounds)
 		return
 	}
+}
+
+func toolbarBounds(region, monitor image.Rectangle, size image.Point, dpi int) image.Rectangle {
+	if dpi <= 0 {
+		dpi = 96
+	}
+	pixels := image.Pt((size.X*dpi+48)/96, (size.Y*dpi+48)/96)
+	xpos := region.Min.X + (region.Dx()-pixels.X)/2
+	ypos := region.Max.Y + 10
+	if ypos+pixels.Y > monitor.Max.Y {
+		ypos = region.Min.Y - pixels.Y - 10
+	}
+	at := image.Pt(
+		min(max(xpos, monitor.Min.X), max(monitor.Min.X, monitor.Max.X-pixels.X)),
+		min(max(ypos, monitor.Min.Y), max(monitor.Min.Y, monitor.Max.Y-pixels.Y)),
+	)
+	return image.Rectangle{Min: at, Max: at.Add(pixels)}
 }
 
 func toolbarSize(s *selection) image.Point {
@@ -798,6 +832,12 @@ func (c *capture) raiseSelection(s *selection) {
 	if s.toolbar != nil {
 		winapi.PlacePixels(s.toolbar.NativeHandle(), winapi.WindowPixels(s.toolbar.NativeHandle()))
 	}
+}
+
+func (c *capture) keepToolbarVisible(s *selection) {
+	s.toolbar.ShowInactive()
+	hwnd := s.toolbar.NativeHandle()
+	winapi.PlacePixels(hwnd, winapi.WindowPixels(hwnd))
 }
 
 func cropFrames(region image.Rectangle, frames []screenFrame) *image.RGBA {
@@ -823,7 +863,6 @@ func (c *capture) copy(s *selection) {
 	}
 	if err != nil {
 		s.problem = "复制失败，请重试。"
-		s.toolbar.SetSize(toolbarSize(s).X, toolbarSize(s).Y)
 		c.positionToolbar(s)
 		s.toolbar.Invalidate()
 		return
@@ -832,15 +871,48 @@ func (c *capture) copy(s *selection) {
 }
 
 func (c *capture) pin(s *selection) {
-	if c.active != s || s.delay != nil {
+	if c.active != s || s.delay != nil || s.region.Empty() {
 		return
 	}
 	c.commitText(s)
 	region := s.region
-	bitmap := ui.NewBitmap(s.outputImage())
+	pixels := s.outputImage()
 	transparent := s.windowPixels != nil
-	original := region
 	c.closeSelection()
+	c.showPin(pixels, region, transparent)
+}
+
+func (c *capture) pinFromShortcut() bool {
+	if s := c.active; s != nil {
+		if s.delay != nil || s.windowBusy || s.dragging || s.draftFlat != nil {
+			return false
+		}
+		if s.toolbar != nil && !s.region.Empty() {
+			c.pin(s)
+			return true
+		}
+	}
+	data := mygo.Clipboard.ReadImage()
+	if len(data) == 0 {
+		return false
+	}
+	pixels, err := png.Decode(bytes.NewReader(data))
+	if err != nil || pixels.Bounds().Empty() {
+		return false
+	}
+	area := winapi.MonitorWorkArea(winapi.CursorPosition())
+	if area.Empty() {
+		return false
+	}
+	c.closeSelection()
+	centre := area.Min.Add(area.Size().Div(2))
+	c.showPin(pixels, centeredRect(centre, pixels.Bounds().Size()), true)
+	return true
+}
+
+func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparent bool) {
+	bitmap := ui.NewBitmap(pixels)
+	original := region
 	pin := &pinWindow{}
 	var w *mygo.Window
 	var start image.Point
@@ -1179,13 +1251,11 @@ func (c *capture) annotatePointer(s *selection, pointer image.Point, ev ui.Input
 		if ev.Button != 0 {
 			return true
 		}
-		if s.text != nil {
-			c.commitText(s)
+		if !pointer.In(s.region) {
 			return true
 		}
-		if !pointer.In(s.region) {
-			s.tool = toolNone
-			c.invalidateCapture(s)
+		if s.text != nil {
+			c.commitText(s)
 			return true
 		}
 		if s.tool == toolText {

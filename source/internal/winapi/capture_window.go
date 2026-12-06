@@ -11,14 +11,18 @@ import (
 )
 
 var (
-	getAncestor     = user32.NewProc("GetAncestor")
-	dwmGetWindowAtt = dwmapi.NewProc("DwmGetWindowAttribute")
-	enumTopWindows  = user32.NewProc("EnumWindows")
-	isWindowVisible = user32.NewProc("IsWindowVisible")
-	printWindow     = user32.NewProc("PrintWindow")
-	getWindowRgn    = user32.NewProc("GetWindowRgn")
-	createRectRgn   = gdi32.NewProc("CreateRectRgn")
-	getRegionData   = gdi32.NewProc("GetRegionData")
+	getAncestor          = user32.NewProc("GetAncestor")
+	dwmGetWindowAtt      = dwmapi.NewProc("DwmGetWindowAttribute")
+	enumTopWindows       = user32.NewProc("EnumWindows")
+	isWindowVisible      = user32.NewProc("IsWindowVisible")
+	isWindowIconic       = user32.NewProc("IsIconic")
+	getWindowTitle       = user32.NewProc("GetWindowTextW")
+	printWindow          = user32.NewProc("PrintWindow")
+	getWindowRgn         = user32.NewProc("GetWindowRgn")
+	createRectRgn        = gdi32.NewProc("CreateRectRgn")
+	getRegionData        = gdi32.NewProc("GetRegionData")
+	screenToClient       = user32.NewProc("ScreenToClient")
+	childWindowFromPoint = user32.NewProc("ChildWindowFromPointEx")
 )
 
 type screenRect struct{ Left, Top, Right, Bottom int32 }
@@ -33,6 +37,52 @@ type windowPick struct {
 	point image.Point
 	owner uint32
 	found uintptr
+}
+
+type CaptureWindow struct {
+	Handle uintptr
+	Title  string
+}
+
+var collectCaptureWindows = windows.NewCallback(func(hwnd uintptr, results *[]CaptureWindow) uintptr {
+	if !isCaptureWindow(hwnd) {
+		return 1
+	}
+	shell, _, _ := getShellWindow.Call()
+	style, _, _ := getWindowLong.Call(hwnd, ^uintptr(19))
+	const toolWindow, appWindow, noActivate = 0x80, 0x40000, 0x08000000
+	if hwnd == shell || (style&appWindow == 0 && style&(toolWindow|noActivate) != 0) {
+		return 1
+	}
+	var title [512]uint16
+	length, _, _ := getWindowTitle.Call(hwnd, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+	if length != 0 && !captureWindowBounds(hwnd).Empty() {
+		*results = append(*results, CaptureWindow{Handle: hwnd, Title: windows.UTF16ToString(title[:])})
+	}
+	return 1
+})
+
+func CaptureWindows() []CaptureWindow {
+	var results []CaptureWindow
+	enumTopWindows.Call(collectCaptureWindows, uintptr(unsafe.Pointer(&results)))
+	return results
+}
+
+func isCaptureWindow(hwnd uintptr) bool {
+	if visible, _, _ := isWindowVisible.Call(hwnd); visible == 0 {
+		return false
+	}
+	if minimized, _, _ := isWindowIconic.Call(hwnd); minimized != 0 {
+		return false
+	}
+	var pid uint32
+	_, _ = windows.GetWindowThreadProcessId(windows.HWND(hwnd), &pid)
+	if pid == windows.GetCurrentProcessId() {
+		return false
+	}
+	var cloaked uint32
+	status, _, _ := dwmGetWindowAtt.Call(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&cloaked)), 4)
+	return status != 0 || cloaked == 0
 }
 
 var pickTopWindow = windows.NewCallback(func(hwnd uintptr, pick *windowPick) uintptr {
@@ -74,6 +124,35 @@ func CaptureWindowAt(screenPoint image.Point) (uintptr, image.Rectangle) {
 	return found, captureWindowBounds(found)
 }
 
+func CaptureElementAt(point image.Point) image.Rectangle {
+	hwnd, bounds := CaptureWindowAt(point)
+	if !point.In(bounds) {
+		return image.Rectangle{}
+	}
+	shell, _, _ := getShellWindow.Call()
+	if hwnd == shell {
+		return image.Rectangle{}
+	}
+	const skipInvisibleOrTransparent = 0x0005
+	for depth := 0; depth < 16; depth++ {
+		client := [2]int32{int32(point.X), int32(point.Y)}
+		if ok, _, _ := screenToClient.Call(hwnd, uintptr(unsafe.Pointer(&client))); ok == 0 {
+			break
+		}
+		packed := uintptr(uint32(client[0])) | uintptr(uint32(client[1]))<<32
+		child, _, _ := childWindowFromPoint.Call(hwnd, packed, skipInvisibleOrTransparent)
+		if child == 0 || child == hwnd {
+			break
+		}
+		childBounds := WindowPixels(child).Intersect(bounds)
+		if !point.In(childBounds) {
+			break
+		}
+		hwnd, bounds = child, childBounds
+	}
+	return bounds
+}
+
 func captureWindowBounds(hwnd uintptr) image.Rectangle {
 	// The extended frame bounds exclude the invisible resize border that
 	// GetWindowRect keeps, so the highlight matches what the user sees.
@@ -89,6 +168,9 @@ func captureWindowBounds(hwnd uintptr) image.Rectangle {
 func GrabWindow(hwnd uintptr) (*image.RGBA, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	if !isCaptureWindow(hwnd) {
+		return nil, errors.New("窗口已关闭、最小化或不可捕获")
+	}
 	outer := WindowPixels(hwnd)
 	bounds := captureWindowBounds(hwnd).Intersect(outer)
 	if bounds.Empty() {

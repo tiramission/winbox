@@ -13,8 +13,14 @@ import (
 	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
+const (
+	captureModeWidth       = 366
+	captureModeHeight      = 76
+	captureWindowRowHeight = 32
+)
+
 func (c *capture) showCaptureModes(s *selection, monitor image.Rectangle) {
-	const width, height = 366, 76
+	const width, height = captureModeWidth, captureModeHeight
 	s.modeBar = mygo.NewWindow(mygo.WindowOptions{
 		Title: "截图模式", Width: width, Height: height, Hidden: true, Frameless: true,
 		AlwaysOnTop: true, SkipTaskbar: true, Transparent: true,
@@ -44,6 +50,9 @@ func (c *capture) showCaptureModes(s *selection, monitor image.Rectangle) {
 						components.Text(ctx, s.windowProblem).FontSize(design.FontHint).FillWidth().TextAlign(ui.Center).
 							Padding(2, 6).TextColor(palette.TextMuted).SingleLine().Ellipsis("…")
 					}
+					if s.pickWindow {
+						c.captureWindowList(ctx, s, monitor)
+					}
 				})
 			})
 		}),
@@ -59,6 +68,42 @@ func (c *capture) showCaptureModes(s *selection, monitor image.Rectangle) {
 	winapi.PlacePixels(hwnd, bounds)
 	s.modeBar.ShowInactive()
 	winapi.PlacePixels(hwnd, bounds)
+}
+
+func (c *capture) captureWindowList(ctx *ui.Context, s *selection, monitor image.Rectangle) {
+	palette := ctx.Theme()
+	ui.Box(ctx).FillWidth().Height(1).Background(palette.Border)
+	ui.Row(ctx).FillWidth().AlignItems(ui.Center).Padding(0, 6).Children(func() {
+		components.Text(ctx, "选择窗口").FontSize(design.FontHint).Bold().Grow(1)
+		components.IconButton(ctx, lucide.RefreshCw(), "刷新窗口列表", components.IconButtonCompact).
+			Disabled(s.windowBusy).OnClick(func() { c.refreshCaptureWindows(s) })
+	})
+	if len(s.windowOptions) == 0 {
+		components.Text(ctx, "没有可捕获的窗口").FontSize(design.FontHint).
+			Padding(6).TextColor(palette.TextMuted)
+		return
+	}
+	components.ScrollView(ctx, components.ScrollViewOptions{}).FillWidth().Height(float32(min(6, len(s.windowOptions)) * captureWindowRowHeight)).
+		Children(func() {
+			for _, target := range s.windowOptions {
+				ctx.Key(target.Handle)
+				components.Button(ctx, "", components.ButtonGhost).Label(target.Title).FillWidth().MinWidth(0).
+					Height(captureWindowRowHeight).Padding(0, 8).Disabled(s.windowBusy).
+					OnClick(func() { c.captureWindow(s, target.Handle, monitor.Min.Add(monitor.Size().Div(2))) }).
+					Children(func() {
+						ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+							components.Icon(ctx, lucide.AppWindow()).Size(15, 15).Shrink(0).TextColor(palette.TextMuted)
+							components.Text(ctx, target.Title).FontSize(design.FontBody).MinWidth(0).Grow(1).SingleLine().Ellipsis("…")
+						})
+					})
+			}
+		})
+}
+
+func (c *capture) refreshCaptureWindows(s *selection) {
+	s.windowOptions = winapi.CaptureWindows()
+	s.modeBar.SetSize(captureModeWidth, captureModeHeight+32+max(1, min(6, len(s.windowOptions)))*captureWindowRowHeight)
+	s.modeBar.Invalidate()
 }
 
 func captureModeButton(ctx *ui.Context, icon *ui.SVG, label string, selected, disabled bool, action func()) {
@@ -94,7 +139,11 @@ func (c *capture) setCaptureMode(s *selection, window bool) {
 	s.windowRect, s.region = image.Rectangle{}, image.Rectangle{}
 	s.windowProblem = ""
 	if window {
-		s.windowProblem = "点击窗口进行截图"
+		s.windowProblem = "从列表选择，或直接点击屏幕上的窗口"
+		c.refreshCaptureWindows(s)
+	} else {
+		s.windowOptions = nil
+		s.modeBar.SetSize(captureModeWidth, captureModeHeight)
 	}
 	s.modeBar.Invalidate()
 	c.invalidateSelection(s)
@@ -125,32 +174,40 @@ func (c *capture) handleWindowPick(s *selection, frame *screenFrame, ev ui.Input
 		if hwnd == 0 || bounds.Empty() {
 			return true
 		}
-		s.windowBusy = true
-		s.windowProblem = "正在捕获窗口…"
-		s.modeBar.Invalidate()
-		go func() {
-			pixels, err := winapi.GrabWindow(hwnd)
-			mygo.RunOnMain(func() {
-				if c.active != s {
-					return
-				}
-				s.windowBusy = false
-				if err != nil {
-					s.windowProblem = err.Error()
-					s.modeBar.Invalidate()
-					return
-				}
-				s.windowPixels = pixels
-				s.region = pixels.Bounds()
-				s.pickWindow = false
-				s.windowPicture = ui.NewBitmap(s.outputImage())
-				c.closeCaptureModes(s)
-				c.showActions(s, point)
-				c.invalidateSelection(s)
-			})
-		}()
+		c.captureWindow(s, hwnd, point)
 	}
 	return true
+}
+
+func (c *capture) captureWindow(s *selection, hwnd uintptr, at image.Point) {
+	if c.active != s || s.windowBusy {
+		return
+	}
+	s.windowBusy = true
+	s.windowProblem = "正在捕获窗口…"
+	s.modeBar.Invalidate()
+	go func() {
+		pixels, err := winapi.GrabWindow(hwnd)
+		mygo.RunOnMain(func() {
+			if c.active != s {
+				return
+			}
+			s.windowBusy = false
+			if err != nil {
+				s.windowProblem = err.Error()
+				s.modeBar.Invalidate()
+				return
+			}
+			s.windowPixels = pixels
+			s.region = pixels.Bounds()
+			s.pickWindow = false
+			s.windowPicture = ui.NewBitmap(s.outputImage())
+			c.closeCaptureModes(s)
+			c.showActions(s, at)
+			c.positionToolbar(s)
+			c.invalidateSelection(s)
+		})
+	}()
 }
 
 func (s *selection) outputImage() *image.RGBA {

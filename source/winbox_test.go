@@ -237,6 +237,7 @@ func TestPreferencesOverwriteAndReload(t *testing.T) {
 	}
 	p.Features[1] = config.Feature{Enabled: false, Key: "Ctrl+Shift+F2"}
 	p.HideShortcutHints = true
+	p.DisableSmartSelection = true
 	p.CommandHotkeys = append(p.CommandHotkeys, config.CommandHotkey{
 		ID: "custom-test", Name: "记事本", Key: "Ctrl+Alt+N", Command: "notepad.exe", Enabled: true,
 	})
@@ -259,8 +260,9 @@ func TestCloseWindowHotkeyAddedToExistingPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := prefs.CommandHotkeys
-	if len(entries) != 2 || entries[0].Key != "Ctrl+Alt+T" || entries[0].Enabled ||
-		entries[1].ID != config.CloseWindowHotkeyID || entries[1].Key != "Alt+Q" || !entries[1].Enabled {
+	if len(entries) != 3 || entries[0].Key != "Ctrl+Alt+T" || entries[0].Enabled ||
+		entries[1].ID != config.CloseWindowHotkeyID || entries[1].Key != "Alt+Q" || !entries[1].Enabled ||
+		entries[2].ID != config.PinImageHotkeyID || entries[2].Key != "F2" || !entries[2].Enabled {
 		t.Fatalf("upgraded shortcuts: %+v", entries)
 	}
 }
@@ -458,6 +460,31 @@ func TestRegistrationRollback(t *testing.T) {
 				t.Fatalf("got %v, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestToolbarBoundsUseTargetMonitorDPI(t *testing.T) {
+	monitor := image.Rect(-1920, 0, 0, 1080)
+	region := image.Rect(-1900, 960, -1780, 1060)
+	got := toolbarBounds(region, monitor, image.Pt(436, 68), 144)
+	want := image.Rect(-1920, 848, -1266, 950)
+	if got != want {
+		t.Fatalf("toolbar bounds = %v, want %v", got, want)
+	}
+}
+
+func TestRegionCaptureClickSelectsElementAndDragKeepsRegion(t *testing.T) {
+	target := image.Rect(-90, 30, -20, 90)
+	start := image.Pt(-60, 50)
+	if got := regionCaptureBounds(start, start.Add(image.Pt(3, 2)), target, true); got != target {
+		t.Fatalf("smart click selected %v, want %v", got, target)
+	}
+	if got := regionCaptureBounds(start, start, target, false); !got.Empty() {
+		t.Fatalf("disabled smart click selected %v", got)
+	}
+	end := image.Pt(-30, 75)
+	if got := regionCaptureBounds(start, end, target, true); got != (image.Rectangle{Min: start, Max: end}) {
+		t.Fatalf("drag selected %v", got)
 	}
 }
 
@@ -990,6 +1017,16 @@ func TestLauncherFooterHintsAreUnique(t *testing.T) {
 	}
 	if n := count(tt, "清空"); n != 1 {
 		t.Errorf("Esc hint appears %d times, want once", n)
+	}
+}
+
+func TestOutsideClickPreservesAnnotationTool(t *testing.T) {
+	editor := &textEdit{}
+	session := &selection{region: image.Rect(10, 10, 50, 50), tool: toolText, text: editor}
+	capture := &capture{active: session}
+	capture.annotatePointer(session, image.Pt(8, 8), ui.InputEvent{Kind: ui.InputPointerDown})
+	if session.tool != toolText || session.text != editor {
+		t.Fatal("outside click changed the active annotation")
 	}
 }
 

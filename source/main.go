@@ -275,10 +275,12 @@ func (a *application) start() error {
 		a.commandKeys[entry.ID] = entry.Key
 	}
 	a.screen.magnifier = a.preferences.Magnifier
+	a.screen.disableSmartSelection = a.preferences.DisableSmartSelection
 	a.screen.changed = a.syncTray
 	a.screen.annotateColor = a.preferences.AnnotateColor
 	a.screen.annotateStroke = a.preferences.AnnotateStroke
 	a.screen.pinKeepZoom = a.preferences.PinKeepZoom
+	a.screen.pinKey = a.commandKeys[config.PinImageHotkeyID]
 	dir := filepath.Dir(a.path)
 	a.launcher.historyPath = filepath.Join(dir, "usage.json")
 	a.launcher.cachePath = filepath.Join(dir, startAppsFile)
@@ -423,9 +425,15 @@ func (a *application) registerCommandHotkey(id, key string) error {
 func (a *application) executeCommandHotkey(id string) {
 	for _, entry := range a.preferences.CommandHotkeys {
 		if entry.ID == id && entry.Enabled {
-			if id == config.CloseWindowHotkeyID {
+			switch id {
+			case config.CloseWindowHotkeyID:
 				winapi.CloseForegroundWindow()
 				a.showShortcutHint(entry.Key, entry.Name)
+				return
+			case config.PinImageHotkeyID:
+				if a.screen.pinFromShortcut() {
+					a.showShortcutHint(entry.Key, entry.Name)
+				}
 				return
 			}
 			a.showShortcutHint(entry.Key, entry.Name)
