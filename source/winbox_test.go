@@ -19,6 +19,7 @@ import (
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/everything"
+	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
 func TestSearchRanksByMatchBeforeHistory(t *testing.T) {
@@ -259,6 +260,55 @@ func TestCloseWindowHotkeyAddedToExistingPreferences(t *testing.T) {
 	if len(entries) != 2 || entries[0].Key != "Ctrl+Alt+T" || entries[0].Enabled ||
 		entries[1].ID != config.CloseWindowHotkeyID || entries[1].Key != "Alt+Q" || !entries[1].Enabled {
 		t.Fatalf("upgraded shortcuts: %+v", entries)
+	}
+}
+
+func TestTraySubtitleCopiesFullPath(t *testing.T) {
+	const path = `C:\Program Files\Sample Application\A very long directory name for the application binary\Sample.exe`
+	app := application{}
+	app.settingsState.Category = categoryTray
+	app.trayState = trayEntryState{loaded: true, entries: []winapi.TrayIconEntry{{Key: "sample", Path: path}}}
+	tester := ui.NewTester(app.settingsView, 680, 540)
+	tester.Frame()
+	bounds, found := tester.Find(path)
+	if !found {
+		t.Fatal("tray subtitle not found")
+	}
+	tester.ClickAt(bounds.X+8, bounds.Y+6)
+	tester.Key(ui.Ctrl, ui.KeyA)
+	tester.Key(ui.Ctrl, ui.KeyC)
+	if got := tester.Clipboard(); got != path {
+		t.Fatalf("copied %q, want %q", got, path)
+	}
+}
+
+func TestFilteredTrayCleanupRequiresConfirmation(t *testing.T) {
+	app := application{}
+	app.settingsState.Category = categoryTray
+	app.trayState = trayEntryState{
+		loaded: true,
+		query:  "sample",
+		entries: []winapi.TrayIconEntry{
+			{Key: "matching", Path: "sample.exe"},
+			{Key: "different", Path: "other.exe"},
+		},
+	}
+	tester := ui.NewTester(app.settingsView, 680, 540)
+	tester.Frame()
+	if err := tester.Click("清理已过滤项"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !tester.HasText("清理已过滤项？") || app.trayState.cleaning ||
+		len(app.trayState.pendingFiltered) != 1 || app.trayState.pendingFiltered[0].Key != "matching" {
+		t.Fatal("cleanup did not wait for confirmation with only matching records")
+	}
+	if err := tester.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if app.trayState.confirmFiltered || app.trayState.cleaning || len(app.trayState.pendingFiltered) != 0 {
+		t.Fatal("cancel did not discard the pending cleanup")
 	}
 }
 

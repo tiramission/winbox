@@ -167,7 +167,7 @@ func (a *application) appRow(c *ui.Context, app winapi.InstalledApp) {
 	if app.RegistryPath != "" {
 		lines = append(lines, "注册表路径："+app.RegistryPath)
 	}
-	settingsRecordRow(c, name, strings.Join(details, " · "), scope, strings.Join(lines, "\n"), a.appIcon(app), lucide.Package, statusColor, false, nil)
+	settingsRecordRow(c, name, strings.Join(details, " · "), scope, strings.Join(lines, "\n"), a.appIcon(app), lucide.Package, statusColor, false, false, nil)
 }
 
 // appIcon returns a cached bitmap for an entry's icon reference. Relative

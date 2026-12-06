@@ -38,6 +38,8 @@ func (a *application) showSettings() {
 		winapi.TrimCaption(a.settings.NativeHandle())
 		design.FadeIn(a.settings)
 		a.settings.OnClosed(func() {
+			a.trayState.confirmFiltered = false
+			a.trayState.pendingFiltered = nil
 			a.settings = nil
 			a.recording = 0
 			a.recordingHotkey = ""
@@ -295,7 +297,7 @@ func settingsRecords(c *ui.Context, category string, toolbar, rows func()) {
 	})
 }
 
-func settingsRecordRow(c *ui.Context, name, detail, status, hint string, icon *ui.Bitmap, fallback func() *ui.SVG, statusColor ui.Color, muted bool, action func()) {
+func settingsRecordRow(c *ui.Context, name, detail, status, hint string, icon *ui.Bitmap, fallback func() *ui.SVG, statusColor ui.Color, muted, selectableDetail bool, action func()) {
 	t := c.Theme()
 	nameColor := t.Text
 	if muted {
@@ -313,7 +315,12 @@ func settingsRecordRow(c *ui.Context, name, detail, status, hint string, icon *u
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 			components.Text(c, name).FontSize(design.FontBody).TextColor(nameColor).FillWidth().SingleLine().Ellipsis("…")
 			if detail != "" {
-				components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).FillWidth().SingleLine().Ellipsis("…")
+				subtitle := components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).FillWidth().MinWidth(0)
+				if selectableDetail {
+					subtitle.Wrap().Selectable()
+				} else {
+					subtitle.SingleLine().Ellipsis("…")
+				}
 			}
 		})
 		components.Badge(c, status).AlignSelf(ui.Center).

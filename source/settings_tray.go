@@ -19,11 +19,13 @@ import (
 // page. The registry is read on demand — opening the page, the refresh
 // button and each cleanup — never while drawing.
 type trayEntryState struct {
-	loaded   bool
-	entries  []winapi.TrayIconEntry
-	cleaning bool
-	note     string
-	query    string
+	loaded          bool
+	entries         []winapi.TrayIconEntry
+	cleaning        bool
+	note            string
+	query           string
+	confirmFiltered bool
+	pendingFiltered []winapi.TrayIconEntry
 }
 
 func (a *application) trayEntries() []winapi.TrayIconEntry {
@@ -51,7 +53,7 @@ func (a *application) staleTrayCount(entries []winapi.TrayIconEntry) int {
 
 func (a *application) traySettingsGroups() []components.SettingsGroup {
 	return []components.SettingsGroup{{ID: "tray-entries", Items: []components.SettingsItem{{
-		ID: "tray-list", Title: "托盘图标记录", Description: "按文件名或路径查找托盘记录，打开程序所在位置或清理无效记录。",
+		ID: "tray-list", Title: "托盘图标记录", Description: "按文件名或路径查找托盘记录，打开程序所在位置或清理记录。",
 		Keywords: []string{"托盘", "菜单", "图标", "路径", "所在位置", "无效", "失效", "清理", "注册表", "notifyicon"},
 		Build: func(c *ui.Context) {
 			components.Button(c, "打开", components.ButtonSecondary).Label("打开托盘菜单").OnClick(func() { a.openCategory(categoryTray) })
@@ -109,7 +111,15 @@ func (a *application) trayEntriesView(c *ui.Context) {
 		if query != "" {
 			summary = fmt.Sprintf("%d 条匹配 · 共 %s", len(visible), summary)
 		}
-		components.Text(c, summary).FontSize(design.FontHint).TextColor(c.Theme().TextMuted).Wrap()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.SpaceS).Children(func() {
+			components.Text(c, summary).FontSize(design.FontHint).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0).Wrap()
+			components.Button(c, "清理已过滤项", components.ButtonSecondary).Shrink(0).
+				Disabled(query == "" || len(visible) == 0 || a.trayState.cleaning).
+				OnClick(func() {
+					a.trayState.pendingFiltered = append([]winapi.TrayIconEntry(nil), visible...)
+					a.trayState.confirmFiltered = true
+				})
+		})
 		if note := a.trayState.note; note != "" {
 			components.Text(c, note).FontSize(design.FontHint).TextColor(c.Theme().TextMuted).Wrap()
 		}
@@ -131,6 +141,18 @@ func (a *application) trayEntriesView(c *ui.Context) {
 			}
 		})
 	})
+	pending := a.trayState.pendingFiltered
+	result := components.AlertDialog(c, &a.trayState.confirmFiltered, components.AlertDialogOptions{
+		Title:        "清理已过滤项？",
+		Message:      fmt.Sprintf("将删除当前筛选命中的 %d 条托盘图标记录，其中 %d 条有效。相关托盘显示偏好可能丢失，应用不会被卸载。", len(pending), len(pending)-a.staleTrayCount(pending)),
+		ConfirmLabel: "确认清理", CancelLabel: "取消",
+	})
+	if result != components.DialogNone {
+		a.trayState.pendingFiltered = nil
+		if result == components.DialogConfirmed {
+			a.removeTrayEntries(pending, "筛选记录")
+		}
+	}
 }
 
 func (a *application) trayEntryRow(c *ui.Context, entry winapi.TrayIconEntry) {
@@ -157,10 +179,10 @@ func (a *application) trayEntryRow(c *ui.Context, entry winapi.TrayIconEntry) {
 			Disabled(!entry.Exists).OnClick(func() { a.openTrayEntryLocation(entry.Path) })
 	}
 	if entry.Exists {
-		settingsRecordRow(c, name, detail, "有效", hint, a.trayEntryIcon(entry.Path), lucide.AppWindow, c.Theme().Success, false, action)
+		settingsRecordRow(c, name, detail, "有效", hint, a.trayEntryIcon(entry.Path), lucide.AppWindow, c.Theme().Success, false, true, action)
 		return
 	}
-	settingsRecordRow(c, name, detail, "无效", hint, nil, lucide.CircleSlash, c.Theme().TextMuted, true, action)
+	settingsRecordRow(c, name, detail, "无效", hint, nil, lucide.CircleSlash, c.Theme().TextMuted, true, true, action)
 }
 
 func (a *application) openTrayEntryLocation(path string) {
@@ -189,11 +211,18 @@ func trayEntryName(entry winapi.TrayIconEntry) string {
 	return strings.TrimSuffix(filepath.Base(entry.Path), filepath.Ext(entry.Path))
 }
 
-// cleanTrayEntries deletes every record whose executable is gone. Each delete
-// is independent: one failure keeps the rest going, and the summary reports
-// what happened. The list refreshes afterwards.
 func (a *application) cleanTrayEntries() {
-	if a.trayState.cleaning {
+	var stale []winapi.TrayIconEntry
+	for _, entry := range a.trayEntries() {
+		if !entry.Exists {
+			stale = append(stale, entry)
+		}
+	}
+	a.removeTrayEntries(stale, "无效记录")
+}
+
+func (a *application) removeTrayEntries(entries []winapi.TrayIconEntry, scope string) {
+	if a.trayState.cleaning || len(entries) == 0 {
 		return
 	}
 	a.trayState.cleaning = true
@@ -201,13 +230,9 @@ func (a *application) cleanTrayEntries() {
 	if a.settings != nil {
 		a.settings.Invalidate()
 	}
-	entries := a.trayEntries()
 	go func() {
 		removed, failed := 0, 0
 		for _, entry := range entries {
-			if entry.Exists {
-				continue
-			}
 			if err := winapi.DeleteTrayIconEntry(entry.Key); err != nil {
 				failed++
 			} else {
@@ -221,7 +246,7 @@ func (a *application) cleanTrayEntries() {
 			case failed > 0:
 				a.trayState.note = fmt.Sprintf("已删除 %d 条，%d 条删除失败，可重试", removed, failed)
 			case removed > 0:
-				a.trayState.note = fmt.Sprintf("已清理 %d 条无效记录", removed)
+				a.trayState.note = fmt.Sprintf("已清理 %d 条%s", removed, scope)
 			default:
 				a.trayState.note = "没有需要清理的记录"
 			}
