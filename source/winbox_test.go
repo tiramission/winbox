@@ -327,7 +327,7 @@ func TestSettingsPagesRenderInBothThemes(t *testing.T) {
 		tt := ui.NewTester(a.settingsView, 780, 660)
 		tt.SetDark(dark)
 		tt.Frame()
-		for _, title := range []string{"搜索源", "结果数量", "开始菜单应用"} {
+		for _, title := range []string{"搜索源", "结果数量", "开始菜单应用", "启动与截图", "系统内容", "应用配置"} {
 			if !tt.HasText(title) {
 				t.Fatalf("dark=%v: settings page is missing %q", dark, title)
 			}

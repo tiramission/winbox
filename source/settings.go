@@ -105,6 +105,16 @@ func (a *application) settingsView(c *ui.Context) {
 // its icon, while the page beside it keeps the larger share of the window.
 const settingsSidebarWidth = 216
 
+var settingsSections = []struct {
+	Title string
+	IDs   []string
+}{
+	{"启动与截图", []string{categoryLauncher, categoryCapture}},
+	{"系统内容", []string{categoryFiles, categoryTray, categoryApps}},
+	{"应用配置", []string{categoryGeneral, categoryHotkeys}},
+	{"关于", []string{categoryAbout}},
+}
+
 // settingsSidebar is the navigation column. The application mark lives here
 // rather than in a bar across the window, so the page beside it can start at
 // the top edge and the two columns stay distinct surfaces.
@@ -129,13 +139,28 @@ func (a *application) settingsSidebar(c *ui.Context) {
 			Padding(0, design.SpaceS, design.SpaceM, design.SpaceS).Gap(2).Children(func() {
 			// A search spans every category, so none of them is the open page.
 			selected := ""
-			if strings.TrimSpace(a.settingsState.Query) == "" {
+			query := strings.TrimSpace(a.settingsState.Query)
+			if query == "" {
 				selected = a.settingsCategory(a.settingsCategories(c))
 			}
+			categories := map[string]components.SettingsCategory{}
 			for _, category := range a.settingsCategories(c) {
-				item := components.SidebarItem(c, category.Title, category.Icon, category.ID == selected).Key(category.ID)
-				if item.Clicked() {
-					a.openCategory(category.ID)
+				categories[category.ID] = category
+			}
+			for _, section := range settingsSections {
+				if query == "" {
+					components.Text(c, section.Title).FontSize(design.FontHint).TextColor(t.TextMuted).
+						Padding(design.SpaceM, design.SpaceS, design.SpaceXS, design.SpaceS)
+				}
+				for _, id := range section.IDs {
+					category, ok := categories[id]
+					if !ok {
+						continue
+					}
+					item := components.SidebarItem(c, category.Title, category.Icon, category.ID == selected).Key(category.ID)
+					if item.Clicked() {
+						a.openCategory(category.ID)
+					}
 				}
 			}
 		})
