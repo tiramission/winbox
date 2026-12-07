@@ -37,7 +37,19 @@ const (
 	KeycapPadding  = 6
 	// KeycapWideWidth fits the two-glyph arrow label.
 	KeycapWideWidth = 30
+
+	// KeycapHint sizes the keycaps of the floating shortcut hint, which sit
+	// under the action name and are read at a glance rather than compared row
+	// by row.
+	KeycapHintHeight   = 19
+	KeycapHintMinWidth = 21
+	KeycapHintPadding  = 5
 )
+
+// Accent is the theme's accent as it looks in a window that is never drawn
+// active, such as the floating shortcut hint or a pin: a palette accent would
+// fade to the inactive gray there.
+var Accent = s.LightDark(ui.LightTheme().Accent, ui.DarkTheme().Accent)
 
 // PageTitle is the heading of a settings-like page.
 func PageTitle(text string) ui.Element {
@@ -71,6 +83,28 @@ func Keycap(label string) ui.Element {
 	cap.Style(s.Background(s.Palette.Text.Alpha(0.06)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	cap.Children(func() {
 		ui.Text(label).Style(s.FontSize(FontKeycap), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.MaxLines(1))
+	})
+	return cap
+}
+
+// KeycapHint is a small keycap under the action name of the floating shortcut
+// hint. It reads as a physical key on the card's face: a fill a step away from
+// the card's own colour and a crisp outline.
+func KeycapHint(label string) ui.Element {
+	width := float32(KeycapHintMinWidth)
+	if label == "↑↓" {
+		width = float32(KeycapHintMinWidth + 8)
+	}
+	cap := ui.Box().Style(s.Height(KeycapHintHeight), s.MinWidth(width), s.NoShrink(true), s.Radius(5), s.Align(s.Center), s.Justify(s.Center))
+	cap.Style(s.Padding(0, KeycapHintPadding))
+	// The key sits a step away from the card's face in both themes: gray on
+	// the light card, lifted gray on the dark one.
+	cap.Style(
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.16)),
+	)
+	cap.Children(func() {
+		ui.Text(label).Style(s.FontSize(FontKeycap), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text.Alpha(0.9)), s.NoWrap(true), s.MaxLines(1))
 	})
 	return cap
 }

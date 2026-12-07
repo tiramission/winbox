@@ -231,7 +231,7 @@ func (c *capture) overlay(s *selection, f *screenFrame) {
 		if !s.ready {
 			return
 		}
-		accent := p.Theme().Resolve(style.Palette.Accent)
+		accent := p.Theme().Accent
 		dx, dy := r.W/float32(f.bounds.Dx()), r.H/float32(f.bounds.Dy())
 		toRect := func(g image.Rectangle) ui.Rect {
 			return ui.Rect{X: r.X + float32(g.Min.X-f.bounds.Min.X)*dx, Y: r.Y + float32(g.Min.Y-f.bounds.Min.Y)*dy, W: float32(g.Dx()) * dx, H: float32(g.Dy()) * dy}
@@ -1051,11 +1051,21 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 		frame := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
 		if transparent {
 			ui.Current().Root().Style(style.Background(style.Transparent))
-		} else {
-			frame.Style(style.BorderWidth(1), style.BorderColor(style.Palette.Text.Alpha(0.18)))
 		}
-		frame.OnHover(hovered.Set).Style(style.When(pin.through.Get,
-			style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(.9))))
+		frame.OnHover(hovered.Set)
+		frame.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if r.W < 4 || r.H < 4 {
+				return
+			}
+			// A hairline of accent colour with a one-pixel highlight inside it:
+			// enough to lift the pin off the desktop without eating into the
+			// picture. The pin never takes the focus, so the accent comes from
+			// design rather than the window's dimmed palette.
+			p.Border(r, design.Accent.Alpha(0.95), 1, 4)
+			if r.W > 6 && r.H > 6 {
+				p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, design.Accent.Mix(style.RGB(255, 255, 255), 0.55).Alpha(0.4), 1, 3)
+			}
+		})
 		frame.Children(func() {
 			bindCapturePointer(ui.Image(bitmap).Element.Style(style.Width(style.Fill), style.Height(style.Fill), style.Cursor(style.CursorGrab)), func(ev captureInput) bool {
 				hwnd := w.NativeHandle()
