@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/tiramission/winbox/source/internal/icons"
 
 	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/winapi"
@@ -23,9 +23,9 @@ type appListState struct {
 	loading bool
 	apps    []winapi.InstalledApp
 	// filter is the selected scope: 全部, 系统 or 用户.
-	filter int
+	filter ui.Signal[int]
 	// query is the case-insensitive name/publisher filter typed locally.
-	query string
+	query ui.Signal[string]
 }
 
 const (
@@ -40,7 +40,7 @@ func (a *application) loadApps() {
 	}
 	a.appListState.loading = true
 	if a.settings != nil {
-		a.settings.Invalidate()
+		a.refreshSettingsView()
 	}
 	go func() {
 		apps, _ := winapi.InstalledApps()
@@ -49,7 +49,7 @@ func (a *application) loadApps() {
 			a.appListState.loaded = true
 			a.appListState.apps = apps
 			if a.settings != nil {
-				a.settings.Invalidate()
+				a.refreshSettingsView()
 			}
 		})
 	}()
@@ -64,10 +64,10 @@ func (a *application) ensureApps() {
 // filteredApps applies the scope filter and the local search text.
 func (a *application) filteredApps() []winapi.InstalledApp {
 	apps := a.appListState.apps
-	query := strings.ToLower(strings.TrimSpace(a.appListState.query))
+	query := strings.ToLower(strings.TrimSpace(a.appListState.query.Get()))
 	var out []winapi.InstalledApp
 	for _, app := range apps {
-		switch a.appListState.filter {
+		switch a.appListState.filter.Get() {
 		case appFilterMachine:
 			if app.Scope != winapi.ScopeMachine {
 				continue
@@ -90,60 +90,66 @@ func (a *application) filteredApps() []winapi.InstalledApp {
 	return out
 }
 
-func (a *application) appListSettingsGroups() []components.SettingsGroup {
-	return []components.SettingsGroup{{ID: "app-list", Items: []components.SettingsItem{{
+func (a *application) appListSettingsGroups() []settingsGroup {
+	return []settingsGroup{{ID: "app-list", Items: []settingsItem{{
 		ID: "app-list", Title: "已安装应用", Description: "按名称、发布者或安装来源查看应用。",
 		Keywords: []string{"应用", "列表", "程序", "卸载", "安装", "uninstall", "注册表", "系统", "用户"},
-		Build: func(c *ui.Context) {
-			components.Button(c, "打开", components.ButtonSecondary).Label("打开应用列表").OnClick(func() { a.openCategory(categoryApps) })
+		Build: func() {
+			design.Button("打开", design.ButtonSecondary).Label("打开应用列表").OnClick(func() { a.openCategory(categoryApps) })
 		},
 	}}}}
 }
 
-func (a *application) appListView(c *ui.Context) {
-	a.ensureApps()
+func (a *application) appListView() {
 	state := &a.appListState
-	apps := a.filteredApps()
-	settingsRecords(c, categoryApps, func() {
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.SpaceS).Children(func() {
-			components.TextBox(c, &state.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).
-				Label("搜索应用").Grow(1).MinWidth(0).Placeholder("搜索名称或发布者")
-			components.Tabs(c, &state.filter, components.TabsSegmented, "全部", "系统", "用户").List.Label("安装来源").AlignSelf(ui.Center).Shrink(0)
-			components.IconButton(c, lucide.RefreshCw(), "刷新应用列表", components.IconButtonPlain).Shrink(0).
-				Disabled(state.loading).OnClick(a.loadApps)
+	apps := ui.NewMemoFunc(func() []winapi.InstalledApp {
+		a.settingsRevision.Get()
+		return a.filteredApps()
+	}, nil)
+	settingsRecords(categoryApps, func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
+			ui.TextInput(&state.query).Search().Placeholder("搜索名称或发布者").Element.Label("搜索应用").Style(s.Grow(1), s.MinWidth(0))
+			ui.Segmented(&state.filter, "全部", "系统", "用户").Element.Label("安装来源").Style(s.AlignSelf(s.Center), s.NoShrink(true))
+			design.IconButton(icons.RefreshCw(), "刷新应用列表", design.IconButtonPlain).Style(s.NoShrink(true)).
+				Disabled(func() bool { a.settingsRevision.Get(); return state.loading }).OnClick(a.loadApps)
 		})
-		summary := fmt.Sprintf("%d 个应用", len(apps))
-		if state.loading {
-			summary = "正在读取应用…"
-		}
-		components.Text(c, summary).FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
-	}, func() {
-		if len(apps) == 0 {
+		ui.Text(func() string {
+			count := len(apps.Get())
 			if state.loading {
+				return "正在读取应用…"
+			}
+			return fmt.Sprintf("%d 个应用", count)
+		}).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+	}, func() {
+		ui.Dynamic(func() {
+			visible := apps.Get()
+			if len(visible) == 0 {
+				if state.loading {
+					return
+				}
+				if state.filter.Get() == appFilterAll && strings.TrimSpace(state.query.Get()) == "" {
+					design.StateBlock(icons.Package, "没有已安装的应用", "")
+				} else {
+					design.StateBlock(icons.SearchX, "没有匹配的应用", "试试其他关键词或安装来源")
+				}
 				return
 			}
-			if state.filter == appFilterAll && strings.TrimSpace(state.query) == "" {
-				design.StateBlock(c, lucide.Package, "没有已安装的应用", "")
-			} else {
-				design.StateBlock(c, lucide.SearchX, "没有匹配的应用", "试试其他关键词或安装来源")
-			}
-			return
-		}
-		settingsRowsCard(c).Children(func() {
-			for i, app := range apps {
-				if i > 0 {
-					settingsRowDivider(c)
+			settingsRowsCard().Children(func() {
+				for i, app := range visible {
+					if i > 0 {
+						settingsRowDivider()
+					}
+					ui.Box().Key(app.Key).Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() { a.appRow(app) })
 				}
-				ui.Box(c).Key(app.Key).FillWidth().MinWidth(0).Children(func() { a.appRow(c, app) })
-			}
+			})
 		})
 	})
 }
 
-func (a *application) appRow(c *ui.Context, app winapi.InstalledApp) {
-	scope, installScope, statusColor := "用户", "当前用户", c.Theme().Accent
+func (a *application) appRow(app winapi.InstalledApp) {
+	scope, installScope, statusColor := "用户", "当前用户", s.Palette.Accent
 	if app.Scope == winapi.ScopeMachine {
-		scope, installScope, statusColor = "系统", "整台电脑", c.Theme().TextMuted
+		scope, installScope, statusColor = "系统", "整台电脑", s.Palette.TextMuted
 	}
 	name := app.Name
 	if app.SystemComponent {
@@ -167,7 +173,7 @@ func (a *application) appRow(c *ui.Context, app winapi.InstalledApp) {
 	if app.RegistryPath != "" {
 		lines = append(lines, "注册表路径："+app.RegistryPath)
 	}
-	settingsRecordRow(c, name, strings.Join(details, " · "), scope, strings.Join(lines, "\n"), a.appIcon(app), lucide.Package, statusColor, false, false, nil)
+	settingsRecordRow(name, strings.Join(details, " · "), scope, strings.Join(lines, "\n"), a.appIcon(app), icons.Package, statusColor, false, false, nil)
 }
 
 // appIcon returns a cached bitmap for an entry's icon reference. Relative

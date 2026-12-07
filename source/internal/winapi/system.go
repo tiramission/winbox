@@ -53,10 +53,9 @@ var collectTaskbars = windows.NewCallback(func(hwnd uintptr, result *[]uintptr) 
 	return 1
 })
 
-// LowerTaskbars moves topmost taskbars behind the screenshot overlays without
-// hiding them, avoiding the visual blink caused by hiding and restoring the
-// shell windows.
-func LowerTaskbars() []TaskbarState {
+// LowerTaskbars moves taskbars behind the screenshot overlays without hiding
+// them. On repeated calls, original preserves each taskbar's pre-capture state.
+func LowerTaskbars(original []TaskbarState) []TaskbarState {
 	var handles []uintptr
 	if primary, _, _ := findWindow.Call(uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("Shell_TrayWnd"))), 0); primary != 0 {
 		handles = append(handles, primary)
@@ -71,7 +70,14 @@ func LowerTaskbars() []TaskbarState {
 		seen[hwnd] = true
 		exStyle, _, _ := getWindowLong.Call(hwnd, ^uintptr(19)) // GWL_EXSTYLE
 		topmost := exStyle&0x00000008 != 0                      // WS_EX_TOPMOST
-		states = append(states, TaskbarState{hwnd: hwnd, topmost: topmost})
+		state := TaskbarState{hwnd: hwnd, topmost: topmost}
+		for _, previous := range original {
+			if previous.hwnd == hwnd {
+				state = previous
+				break
+			}
+		}
+		states = append(states, state)
 		if topmost {
 			setWindowPos.Call(hwnd, ^uintptr(1), 0, 0, 0, 0, 0x0013) // HWND_NOTOPMOST | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE
 		}

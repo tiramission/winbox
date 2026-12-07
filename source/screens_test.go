@@ -59,8 +59,8 @@ func TestCaptureScreens(t *testing.T) {
 		{Name: "Visual Studio Code", Path: "code", Kind: kindApp},
 	}
 	shots := map[string][]byte{}
-	shot := func(name string, view func(*ui.Context), width, height int, dark bool) {
-		tt := ui.NewTester(view, width, height)
+	shot := func(name string, view func(), width, height int, dark bool) {
+		tt := ui.NewTester(view, float32(width), float32(height))
 		tt.SetDark(dark)
 		tt.Frame()
 		var buf bytes.Buffer
@@ -82,9 +82,9 @@ func TestCaptureScreens(t *testing.T) {
 			name  string
 			query string
 		}{{"launcher-0", ""}, {"launcher-3", "ev"}, {"launcher-8", "e"}} {
-			l := launcher{preferences: &prefs, entries: entries, focus: true}
-			l.list.Selected = &l.selected
+			l := launcher{preferences: &prefs, entries: entries}
 			l.query = sample.query
+			l.queryInput.Set(sample.query)
 			l.filter()
 			shot(sample.name+suffix, l.view, 660, l.preferredHeight(), dark)
 		}
@@ -94,7 +94,7 @@ func TestCaptureScreens(t *testing.T) {
 			shot("settings-"+category+suffix, a.settingsView, 780, 660, dark)
 		}
 		guideApp := application{preferences: prefs}
-		shot("guide"+suffix, func(c *ui.Context) { guideApp.guideView(c, func() {}) }, 500, 580, dark)
+		shot("guide"+suffix, func() { guideApp.guideView(func() {}) }, 500, 580, dark)
 		for _, phase := range []updatePhase{updateChecking, updateLatest, updateAvailable, updateFailed, updateReady} {
 			app := application{update: updateState{phase: phase, version: "0.5.0", notes: "- 启动器高度随结果收缩\n- 新增五个搜索源开关", problem: "网络连接超时"}}
 			width, height := updateWindowSize(phase)
@@ -136,7 +136,7 @@ figcaption{border-top-color:#3a3731}
 }
 </style></head><body><div class="wrap">
 <h1>WinBox 界面</h1>
-<header><p>Windows 11 · 单屏 2560×1440 @150% · Onevra 主题</p>
+<header><p>Windows 11 · 单屏 2560×1440 @150% · MyGo 原生主题</p>
 <div class="meta">无头渲染图，不含 Mica 材质与真实系统图标。浅色与深色成对展示。</div></header>`)
 	for _, group := range previewGroups {
 		fmt.Fprintf(&b, "\n<section><h2>%s</h2><p class=\"desc\">%s</p><div class=\"grid\">", group.Title, group.Description)

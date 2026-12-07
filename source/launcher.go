@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/tiramission/winbox/source/internal/icons"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -47,32 +47,31 @@ const (
 )
 
 type launcher struct {
-	window                    *mygo.Window
-	width, height             int
-	input                     ui.Handle
-	focus                     bool
-	previous                  uintptr
-	query, lastQuery, problem string
-	entries, results, recent  []target
-	selected                  int
-	list                      components.ListState
-	historyPath, cachePath    string
-	history                   map[string]int64
-	loading                   bool
-	built                     bool
-	builtOptions              config.SearchOptions
-	generation                int
-	icons                     map[string]*ui.Bitmap
-	preferences               *config.Preferences
-	onSettings                func()
-	onToggleDetails           func(show bool)
-	onFileSettings            func()
-	fileSearch                *everything.Manager
-	files                     []target
-	fileQuery                 string
-	fileGeneration            int
-	fileTimer                 *time.Timer
-	submitMods                ui.Modifiers
+	window                   *mygo.Window
+	width, height            int
+	input                    ui.Element
+	queryInput               ui.Signal[string]
+	resultsRevision          ui.Signal[uint64]
+	previous                 uintptr
+	query, problem           string
+	entries, results, recent []target
+	selected                 int
+	historyPath, cachePath   string
+	history                  map[string]int64
+	loading                  bool
+	built                    bool
+	builtOptions             config.SearchOptions
+	generation               int
+	icons                    map[string]*ui.Bitmap
+	preferences              *config.Preferences
+	onSettings               func()
+	onToggleDetails          func(show bool)
+	onFileSettings           func()
+	fileSearch               *everything.Manager
+	files                    []target
+	fileQuery                string
+	fileGeneration           int
+	fileTimer                *time.Timer
 	// commandRunning is whether the file search instance answers, as shown by
 	// the launcher's start/stop row; commandBusy covers a download, start or
 	// stop that is still in progress.
@@ -123,7 +122,7 @@ func (l *launcher) refresh(force bool) {
 			l.filter()
 			l.fit()
 			if l.window != nil {
-				l.window.Invalidate()
+				l.refreshView()
 			}
 		})
 	}()
@@ -237,20 +236,19 @@ func (l *launcher) toggle() {
 			l.window = nil
 		}
 		l.createWindow()
-		l.list.Selected = &l.selected
-		l.list.OnSubmit = l.activate
 	}
-	l.query, l.lastQuery, l.problem = "", "", ""
+	l.query, l.problem = "", ""
+	l.queryInput.Set("")
 	l.files, l.fileQuery = nil, ""
 	l.commandChecked = time.Time{}
 	l.refreshCommandState(true)
 	l.filter()
-	l.focus = true
 	l.fit()
 	l.place()
 	l.window.Show()
 	l.window.Focus()
-	l.window.Invalidate()
+	l.input.Focus()
+	l.refreshView()
 	if !l.loading {
 		l.refresh(false)
 	}
@@ -326,12 +324,12 @@ func (l *launcher) toggleDetails() {
 // clear resets the query and keeps the window open, so Esc first empties the
 // field and only closes on the second press.
 func (l *launcher) clear() {
-	l.query, l.lastQuery, l.problem = "", "", ""
+	l.query, l.problem = "", ""
+	l.queryInput.Set("")
 	l.filter()
-	l.focus = true
 	l.fit()
 	if l.window != nil {
-		l.window.Invalidate()
+		l.refreshView()
 	}
 }
 
@@ -369,7 +367,6 @@ func (l *launcher) applyFilter() {
 	}
 	l.results = results
 	l.selected = 0
-	l.list.ScrollTo(0, ui.Start)
 }
 
 // scheduleFiles starts one file query after the typing pause. A newer query
@@ -437,7 +434,7 @@ func (l *launcher) runFileQuery(generation int, query string, limit int, syntax 
 		l.applyFilter()
 		l.fit()
 		if l.window != nil {
-			l.window.Invalidate()
+			l.refreshView()
 		}
 	})
 }
@@ -576,7 +573,7 @@ func (l *launcher) refreshCommandRow() {
 	l.applyFilter()
 	l.fit()
 	if l.window != nil {
-		l.window.Invalidate()
+		l.refreshView()
 	}
 }
 
@@ -706,7 +703,7 @@ func (l *launcher) startEverythingFromLauncher() {
 				l.fit()
 			}
 			if l.window != nil {
-				l.window.Invalidate()
+				l.refreshView()
 			}
 		})
 	}()
@@ -812,25 +809,24 @@ func (l *launcher) open(index int, mode openMode) {
 func commandIcon(phase commandPhase, running bool) func() *ui.SVG {
 	switch phase {
 	case commandStarting, commandStopping:
-		return lucide.RefreshCw
+		return icons.RefreshCw
 	}
 	if running {
-		return lucide.CircleStop
+		return icons.CircleStop
 	}
-	return lucide.Play
+	return icons.Play
 }
 
-func (l *launcher) itemIcon(c *ui.Context, item target) ui.Element {
+func (l *launcher) itemIcon(item target) ui.Element {
 	if item.Kind == kindAction {
-		t := c.Theme()
-		color := t.TextMuted
+		color := s.Palette.TextMuted
 		switch {
 		case l.commandPhase != commandIdle:
-			color = t.Accent
+			color = s.Palette.Accent
 		case l.commandRunning:
-			color = t.Success
+			color = s.Palette.Success
 		}
-		return components.Icon(c, commandIcon(l.commandPhase, l.commandRunning)).Size(16, 16).TextColor(color)
+		return ui.Icon(commandIcon(l.commandPhase, l.commandRunning)).Style(s.Width(16), s.Height(16), s.TextColor(color))
 	}
 	if item.Icon != nil {
 		if l.icons == nil {
@@ -841,60 +837,60 @@ func (l *launcher) itemIcon(c *ui.Context, item target) ui.Element {
 			bitmap = ui.NewBitmap(item.Icon)
 			l.icons[item.Path] = bitmap
 		}
-		return components.Image(c, bitmap).Size(18, 18)
+		return ui.Image(bitmap).Element.Style(s.Width(18), s.Height(18))
 	}
-	return components.Icon(c, iconFor(item.Kind)).Size(16, 16).TextColor(c.Theme().TextMuted)
+	return ui.Icon(iconFor(item.Kind)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
 }
 
 func iconFor(kind string) func() *ui.SVG {
 	switch kind {
 	case kindURL:
-		return lucide.Globe
+		return icons.Globe
 	case kindPath, kindFolder:
-		return lucide.Folder
+		return icons.Folder
 	case kindFile:
-		return lucide.FileText
+		return icons.FileText
 	case kindAction:
-		return lucide.Power
+		return icons.Power
 	}
-	return lucide.AppWindow
+	return icons.AppWindow
 }
 
 func sourceIcon(source string) func() *ui.SVG {
 	switch source {
 	case sourceStartMenu:
-		return lucide.PanelsTopLeft
+		return icons.PanelsTopLeft
 	case sourceDesktop:
-		return lucide.Monitor
+		return icons.Monitor
 	case sourceAppsFolder:
-		return lucide.Boxes
+		return icons.Boxes
 	case sourceDirect:
-		return lucide.Keyboard
+		return icons.Keyboard
 	case sourceEverything:
-		return lucide.FileSearch
+		return icons.FileSearch
 	case sourceCommand:
-		return lucide.Zap
+		return icons.Zap
 	default:
-		return lucide.CircleQuestionMark
+		return icons.CircleQuestionMark
 	}
 }
 
 func kindIcon(kind string) func() *ui.SVG {
 	switch kind {
 	case kindApp:
-		return lucide.AppWindow
+		return icons.AppWindow
 	case kindURL:
-		return lucide.Globe
+		return icons.Globe
 	case kindPath, kindFolder:
-		return lucide.Folder
+		return icons.Folder
 	case kindFile:
-		return lucide.FileText
+		return icons.FileText
 	case kindUWP:
-		return lucide.Package
+		return icons.Package
 	case kindAction:
-		return lucide.Power
+		return icons.Power
 	default:
-		return lucide.AppWindow
+		return icons.AppWindow
 	}
 }
 
@@ -988,152 +984,140 @@ func resultDetailTooltip(item target, visibleDetail string) string {
 	return tooltip
 }
 
-func (l *launcher) view(c *ui.Context) {
-	design.ApplyVibrant(c)
-	t := c.Theme()
-	root := ui.Column(c).Fill().Padding(launcherPadding).Gap(launcherGap)
-	// The text box takes Enter for its submission gesture together with any
-	// modifier, so the modifiers are recorded as the key arrives and the
-	// submission decides what to do from them.
-	root.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind != ui.InputKeyDown || ev.Key != ui.KeyEnter {
-			return
-		}
-		// A text box submits on Enter and on Shift+Enter but ignores
-		// Ctrl+Enter, so the copy gesture is taken here while the other two
-		// are read from the submission that follows.
-		if ev.Mods&ui.Ctrl != 0 {
-			if !ev.Repeat {
-				l.open(l.selected, openCopy)
-			}
-			return
-		}
-		l.submitMods = ev.Mods
-	})
+func (l *launcher) refreshView() {
+	l.resultsRevision.Update(func(n uint64) uint64 { return n + 1 })
+}
+
+func (l *launcher) view() {
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(launcherPadding), s.Gap(launcherGap), design.WindowBackground())
 	root.Children(func() {
-		field := ui.Box(c).FillWidth().Height(launcherInput)
+		field := ui.Box().Style(s.Width(s.Fill), s.Height(launcherInput))
 		field.Children(func() {
-			label, placeholder := "搜索应用", "搜索应用，或输入网址、本地路径"
-			if l.preferences.Everything.Enabled {
-				label, placeholder = "搜索应用或文件", "搜索应用、文件，或输入网址、本地路径"
-			}
-			input := components.TextBox(c, &l.query, components.TextBoxOptions{LeadingIcon: lucide.Search()}).Label(label).Placeholder(placeholder).FillWidth().Bind(&l.input)
-			if l.focus {
-				l.focus = false
-				l.input.Focus(c)
-			}
-			input.OnSubmit(func() {
-				mods := l.submitMods
-				l.submitMods = 0
-				switch {
-				case mods&ui.Shift != 0:
-					l.open(l.selected, openReveal)
-				case mods&ui.Ctrl != 0:
-					l.open(l.selected, openCopy)
-				default:
-					l.activate(l.selected)
+			input := ui.TextInput(&l.queryInput).Search().Placeholder(func() string {
+				l.resultsRevision.Get()
+				if l.preferences.Everything.Enabled {
+					return "搜索应用、文件，或输入网址、本地路径"
 				}
+				return "搜索应用，或输入网址、本地路径"
 			})
-			if !input.Composing() {
-				l.input.OnShortcut(c, 0, ui.KeyDown, func() { l.move(1) })
-				l.input.OnShortcut(c, 0, ui.KeyUp, func() { l.move(-1) })
-				l.input.OnShortcut(c, ui.Ctrl, ui.KeyD, l.toggleDetails)
-				l.input.OnShortcut(c, ui.Ctrl, ui.KeyE, l.openFileSettings)
-				c.OnShortcut(0, ui.KeyEscape, func() {
+			input.Element.Ref(&l.input).AutoFocus().Label("快速运行搜索").Style(s.Width(s.Fill))
+			input.OnChange(func() {
+				l.query = l.queryInput.Peek()
+				l.problem = ""
+				l.filter()
+				l.fit()
+				l.refreshView()
+			}).OnTextKey(func(key ui.TextKey) bool {
+				switch {
+				case key.Key == ui.KeyEnter && key.Mods&ui.Ctrl != 0:
+					l.open(l.selected, openCopy)
+				case key.Key == ui.KeyEnter && key.Mods&ui.Shift != 0:
+					l.open(l.selected, openReveal)
+				case key.Key == ui.KeyEnter:
+					l.activate(l.selected)
+				case key.Key == ui.KeyDown:
+					l.move(1)
+				case key.Key == ui.KeyUp:
+					l.move(-1)
+				case key.Key == ui.KeyD && key.Mods == ui.Ctrl:
+					l.toggleDetails()
+				case key.Key == ui.KeyE && key.Mods == ui.Ctrl:
+					l.openFileSettings()
+				case key.Key == ui.KeyEscape:
 					if l.query != "" {
 						l.clear()
-						return
+					} else {
+						l.dismiss()
 					}
-					l.dismiss()
-				})
-			}
-			if l.query != "" {
-				ui.Box(c).Absolute().Right(6).Top(7).Children(func() {
-					components.IconButton(c, lucide.X(), "清除搜索", components.IconButtonCompact).OnClick(l.clear)
-				})
-			}
-		})
-		if l.query != l.lastQuery {
-			l.lastQuery = l.query
-			l.problem = ""
-			l.filter()
-			l.fit()
-		}
-		if l.problem != "" {
-			components.Text(c, l.problem).FontSize(design.FontButton).TextColor(t.Danger).Wrap()
-		}
-		if len(l.results) == 0 {
-			l.emptyState(c)
-		} else {
-			components.List(c, &l.list, len(l.results), func(i int) {
-				item := l.results[i]
-				row := ui.Row(c).FillWidth().Height(launcherRow).Gap(design.SpaceM).Padding(design.SpaceS, design.SpaceS).Radius(design.RadiusControl)
-				if i == l.selected {
-					row.Background(t.Accent.Alpha(0.10)).BorderWidth(1).BorderColor(t.Accent.Alpha(0.28))
-				} else if row.Hovered() {
-					row.Background(t.Text.Alpha(0.05))
+				default:
+					return false
 				}
-				row.Children(func() {
-					tile := ui.Box(c).Size(26, 26).Radius(design.RadiusControl).Center()
-					switch {
-					case item.Kind == kindAction && l.commandPhase != commandIdle:
-						tile.Background(t.Accent.Alpha(0.10))
-					case item.Kind == kindAction && l.commandRunning:
-						tile.Background(t.Success.Alpha(0.12))
-					default:
-						tile.Background(t.Text.Alpha(0.06))
-					}
-					tile.Children(func() {
-						l.itemIcon(c, item)
-					})
-					ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-						components.Text(c, item.Name).FontSize(design.FontBody).SingleLine().Ellipsis("…")
-						if !l.preferences.HideResultDetails {
-							detail := item.Path
-							if item.Kind == kindUWP || item.Kind == kindAction {
-								detail = item.DetailPath
-							}
-							if detail != "" {
-								path := components.Text(c, detail).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
-								components.Tooltip(c, path, resultDetailTooltip(item, detail))
-							}
-						}
-					})
-					ui.Spacer(c)
-					ui.Row(c).Gap(design.SpaceXS).Children(func() {
-						l.resultMarker(c, sourceIcon(item.Source), "来源："+sourceLabel(item.Source), sourceDescription(item.Source), t.Accent.Alpha(0.09))
-						l.resultMarker(c, kindIcon(item.Kind), "类型："+kindLabel(item.Kind), kindDescription(item.Kind), t.Text.Alpha(0.055))
-					})
+				return true
+			})
+			ui.Show(func() bool { return l.queryInput.Get() != "" }, func() {
+				ui.Box().Style(s.Position(s.Absolute), s.Right(6), s.Top(7)).Children(func() {
+					design.IconButton(icons.X(), "清除搜索", design.IconButtonCompact).OnClick(func() { l.clear(); l.input.Focus() })
 				})
-			}).Fill()
-		}
-		ui.Row(c).FillWidth().Height(launcherFooter).Gap(design.SpaceL).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Shrink(0).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-				components.Text(c, "WinBox").FontSize(design.FontHint).TextColor(t.TextMuted)
-				if l.preferences.Everything.Enabled {
-					l.everythingStatus(c)
+			})
+		})
+		ui.DynamicOn(l.resultsRevision.Get, func(_ uint64) {
+			if l.problem != "" {
+				ui.Text(l.problem).Style(s.FontSize(design.FontButton), s.TextColor(s.Palette.Danger), s.NoWrap(false))
+			}
+			if len(l.results) == 0 {
+				l.emptyState()
+			} else {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					for i, item := range l.results {
+						row := ui.ButtonBase().Label(item.Name).OnClick(func() { l.activate(i) }).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.Height(launcherRow), s.Gap(design.SpaceM), s.Padding(design.SpaceS, design.SpaceS), s.Radius(design.RadiusControl))
+						if i == l.selected {
+							row.Style(s.Background(s.Palette.Accent.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.28)))
+						} else {
+							row.Style(s.Hover(s.Background(s.Palette.Text.Alpha(0.05))))
+						}
+						row.Children(func() {
+							tile := ui.Box().Style(s.Width(26), s.Height(26), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
+							switch {
+							case item.Kind == kindAction && l.commandPhase != commandIdle:
+								tile.Style(s.Background(s.Palette.Accent.Alpha(0.10)))
+							case item.Kind == kindAction && l.commandRunning:
+								tile.Style(s.Background(s.Palette.Success.Alpha(0.12)))
+							default:
+								tile.Style(s.Background(s.Palette.Text.Alpha(0.06)))
+							}
+							tile.Children(func() {
+								l.itemIcon(item)
+							})
+							ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
+								ui.Text(item.Name).Style(s.FontSize(design.FontBody), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
+								if !l.preferences.HideResultDetails {
+									detail := item.Path
+									if item.Kind == kindUWP || item.Kind == kindAction {
+										detail = item.DetailPath
+									}
+									if detail != "" {
+										path := ui.Text(detail).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
+										path.Tooltip(resultDetailTooltip(item, detail))
+									}
+								}
+							})
+							ui.Spacer()
+							ui.Row().Style(s.Gap(design.SpaceXS)).Children(func() {
+								l.resultMarker(sourceIcon(item.Source), "来源："+sourceLabel(item.Source), sourceDescription(item.Source), s.Palette.Accent.Alpha(0.09))
+								l.resultMarker(kindIcon(item.Kind), "类型："+kindLabel(item.Kind), kindDescription(item.Kind), s.Palette.Text.Alpha(0.055))
+							})
+						})
+					}
+				})
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Height(launcherFooter), s.Gap(design.SpaceL), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
+					ui.Text("WinBox").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+					if l.preferences.Everything.Enabled {
+						l.everythingStatus()
+					}
+				})
+				ui.Spacer()
+				l.hint("↑↓", "选择")
+				l.hint("Enter", "打开")
+				fileResult := l.hasFileResult()
+				if l.query != "" {
+					l.hint("Esc", "清空")
+				} else {
+					l.hint("Esc", "关闭")
+				}
+				// With a file result on screen Shift+Enter explains itself better
+				// than the details toggle, which still works.
+				if fileResult {
+					l.hint("Shift+Enter", "定位")
+				} else {
+					detailState := "开"
+					if l.preferences.HideResultDetails {
+						detailState = "关"
+					}
+					l.hint("Ctrl+D", "详情 "+detailState)
 				}
 			})
-			ui.Spacer(c)
-			l.hint(c, "↑↓", "选择")
-			l.hint(c, "Enter", "打开")
-			fileResult := l.hasFileResult()
-			if l.query != "" {
-				l.hint(c, "Esc", "清空")
-			} else {
-				l.hint(c, "Esc", "关闭")
-			}
-			// With a file result on screen Shift+Enter explains itself better
-			// than the details toggle, which still works.
-			if fileResult {
-				l.hint(c, "Shift+Enter", "定位")
-			} else {
-				detailState := "开"
-				if l.preferences.HideResultDetails {
-					detailState = "关"
-				}
-				l.hint(c, "Ctrl+D", "详情 "+detailState)
-			}
 		})
 	})
 }
@@ -1141,51 +1125,48 @@ func (l *launcher) view(c *ui.Context) {
 // everythingStatus is the footer chip beside the WinBox mark: a colored dot
 // and the file search state, kept left of the shortcut hints so neither hides
 // the other.
-func (l *launcher) everythingStatus(c *ui.Context) {
-	t := c.Theme()
+func (l *launcher) everythingStatus() {
 	label := "Everything 已停止"
-	color := t.TextMuted
+	color := s.Palette.TextMuted
 	switch l.commandPhase {
 	case commandStarting:
-		label, color = "Everything 正在启动…", t.Accent
+		label, color = "Everything 正在启动…", s.Palette.Accent
 	case commandStopping:
-		label, color = "Everything 正在停止…", t.Accent
+		label, color = "Everything 正在停止…", s.Palette.Accent
 	default:
 		if l.commandRunning {
-			label, color = "Everything 运行中", t.Success
+			label, color = "Everything 运行中", s.Palette.Success
 		}
 	}
-	chip := ui.Row(c).Shrink(0).Gap(design.SpaceXS).AlignItems(ui.Center).Label(label)
+	chip := ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceXS), s.Align(s.Center)).Label(label)
 	chip.Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(color)
-		components.Text(c, label).FontSize(design.FontHint).TextColor(color).SingleLine()
+		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true), s.Background(color))
+		ui.Text(label).Style(s.FontSize(design.FontHint), s.TextColor(color), s.NoWrap(true), s.MaxLines(1))
 	})
-	components.Tooltip(c, chip, "文件搜索状态；Ctrl+E 打开文件搜索设置")
+	chip.Tooltip("文件搜索状态；Ctrl+E 打开文件搜索设置")
 }
 
-func (l *launcher) resultMarker(c *ui.Context, icon func() *ui.SVG, label, description string, background ui.Color) {
-	t := c.Theme()
-	badge := ui.Box(c).Size(25, 25).Shrink(0).Radius(design.RadiusControl).Center().Background(background)
+func (l *launcher) resultMarker(icon func() *ui.SVG, label, description string, background s.Color) {
+	badge := ui.Box().Style(s.Width(25), s.Height(25), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center), s.Background(background))
 	badge.Children(func() {
-		glyph := components.Icon(c, icon).Size(15, 15).TextColor(t.TextMuted).Label(label)
-		components.Tooltip(c, glyph, description)
+		glyph := ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted)).Label(label)
+		glyph.Tooltip(description)
 	})
 }
 
-func (l *launcher) hint(c *ui.Context, key, label string) {
-	t := c.Theme()
-	ui.Row(c).Gap(design.SpaceXS).Children(func() {
-		design.Keycap(c, key)
-		components.Text(c, label).FontSize(design.FontHint).TextColor(t.TextMuted)
+func (l *launcher) hint(key, label string) {
+	ui.Row().Style(s.Gap(design.SpaceXS)).Children(func() {
+		design.Keycap(key)
+		ui.Text(label).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
-func (l *launcher) emptyState(c *ui.Context) {
+func (l *launcher) emptyState() {
 	if !l.preferences.SearchEnabled() {
-		ui.Column(c).Fill().Center().Gap(design.SpaceS).Children(func() {
-			components.Icon(c, lucide.SearchX).Size(22, 22).TextColor(c.Theme().TextMuted)
-			components.Text(c, "所有搜索源已关闭").FontSize(design.FontBody)
-			components.Text(c, "在设置里重新打开开始菜单、打包应用、网址或路径").FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
+			ui.Icon(icons.SearchX).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+			ui.Text("所有搜索源已关闭").Style(s.FontSize(design.FontBody))
+			ui.Text("在设置里重新打开开始菜单、打包应用、网址或路径").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 		})
 		return
 	}
@@ -1196,7 +1177,7 @@ func (l *launcher) emptyState(c *ui.Context) {
 	case l.query != "":
 		message, hint = "没有找到「"+l.query+"」", "换个关键词，或直接输入完整路径"
 	}
-	design.StateBlock(c, lucide.Search, message, hint)
+	design.StateBlock(icons.Search, message, hint)
 }
 
 func (l *launcher) move(delta int) {
@@ -1204,5 +1185,5 @@ func (l *launcher) move(delta int) {
 		return
 	}
 	l.selected = max(0, min(len(l.results)-1, l.selected+delta))
-	l.list.ScrollIntoView(l.selected)
+	l.refreshView()
 }

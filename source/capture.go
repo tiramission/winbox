@@ -9,16 +9,14 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
-	"github.com/oneo-me/onevra/source/theme"
+	"github.com/tiramission/winbox/source/internal/icons"
 
 	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/winapi"
@@ -27,9 +25,31 @@ import (
 // pinHintDuration is how long a pin shows its scale after the wheel moves.
 const pinHintDuration = 600 * time.Millisecond
 
+const (
+	toolbarWidth      = 428
+	toolbarHeight     = 64
+	textToolbarWidth  = 320
+	textToolbarHeight = 43
+)
+
+var capturePanelStyle = style.Of(
+	style.Background(style.Palette.Surface),
+	style.BorderWidth(1),
+	style.BorderColor(style.Palette.Border),
+	style.Radius(10),
+)
+
+var captureToolStyle = style.Of(
+	style.Width(23), style.Height(25), style.NoShrink(true),
+	style.Align(style.Center), style.Justify(style.Center), style.Radius(5),
+	style.Hover(style.Background(style.Palette.SurfaceHover)),
+	style.Pressed(style.Background(style.Palette.SurfacePressed)),
+)
+
 type capture struct {
 	active                *selection
 	pins                  []*pinWindow
+	nextPinID             int
 	magnifier             bool
 	disableSmartSelection bool
 	// annotation defaults from settings.
@@ -38,10 +58,14 @@ type capture struct {
 	pinKeepZoom    bool
 	pinKey         string
 	// changed reports a pin was added or removed, so the tray menu can follow.
-	changed func()
+	changed  func()
+	feedback func(string)
 }
 
 type pinWindow struct {
+	id             int
+	size           image.Point
+	through        ui.Signal[bool]
 	window         *mygo.Window
 	restoreOpacity float64
 }
@@ -58,39 +82,46 @@ func (pin *pinWindow) setClickThrough(enabled bool) {
 		window.SetOpacity(pin.restoreOpacity)
 	}
 	window.SetIgnoreMouseEvents(enabled)
-	window.Invalidate()
+	pin.through.Set(enabled)
 }
 
 type screenFrame struct {
+	canvas  ui.Element
+	cursor  *ui.Signal[style.CursorShape]
 	bounds  image.Rectangle
 	pixels  *image.RGBA
 	picture *ui.Bitmap
 	window  *mygo.Window
-	index   int
 }
 type selection struct {
-	modeBar       *mygo.Window
-	pickWindow    bool
-	windowBusy    bool
-	windowOptions []winapi.CaptureWindow
-	windowProblem string
-	windowPixels  *image.RGBA
-	windowPicture *ui.Bitmap
-	frames        []screenFrame
-	taskbars      []winapi.TaskbarState
-	ready         bool
-	previous      uintptr
-	start         image.Point
-	region        image.Rectangle
-	dragging      bool
-	adjusting     bool
-	editStart     image.Point
-	editOrigin    image.Rectangle
-	editHandle    int
-	hasCursor     bool
-	cursor        image.Point
-	toolbar       *mygo.Window
-	problem       string
+	toolbarChanges  ui.Signal[uint64]
+	modeChanges     ui.Signal[uint64]
+	modeBar         *mygo.Window
+	pickWindow      bool
+	pickDisplay     bool
+	windowBusy      bool
+	windowOptions   []winapi.CaptureWindow
+	windowProblem   string
+	windowPixels    *image.RGBA
+	windowPicture   *ui.Bitmap
+	windowTarget    uintptr
+	frames          []screenFrame
+	taskbars        []winapi.TaskbarState
+	ready           bool
+	previous        uintptr
+	start           image.Point
+	region          image.Rectangle
+	dragging        bool
+	adjusting       bool
+	editStart       image.Point
+	editOrigin      image.Rectangle
+	editHandle      int
+	hasCursor       bool
+	cursor          image.Point
+	toolbar         *mygo.Window
+	dialogOpen      bool
+	confirmReselect ui.Signal[bool]
+	problem         string
 	// annotation state; tool owns the pointer while it is not none.
 	tool        annotateTool
 	color       int
@@ -106,7 +137,7 @@ type selection struct {
 	// windowRect is the top-level window under the cursor during the pick
 	// phase, highlighted and selected with a plain click.
 	windowRect image.Rectangle
-	// delay runs a countdown that ends in a full-monitor capture.
+	// delay runs while the desktop is available for interaction.
 	delay *delayState
 }
 
@@ -129,12 +160,15 @@ func (c *capture) begin() error {
 		if err != nil {
 			return err
 		}
-		s.frames = append(s.frames, screenFrame{index: len(s.frames), bounds: r, pixels: pix, picture: ui.NewBitmap(pix)})
+		s.frames = append(s.frames, screenFrame{
+			bounds: r, pixels: pix, picture: ui.NewBitmap(pix),
+			cursor: ui.NewSignal(style.CursorCrosshair),
+		})
 	}
 	c.active = s
 	for i := range s.frames {
 		f := &s.frames[i]
-		f.window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 截图", Width: 200, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: true, Content: ui.View(func(ctx *ui.Context) { c.overlay(ctx, s, f) })})
+		f.window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 截图", Width: 200, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: true, Content: ui.View(func() { c.overlay(s, f) })})
 		f.window.OnClosed(func() {
 			if c.active == s {
 				c.closeSelection()
@@ -154,7 +188,7 @@ func (c *capture) begin() error {
 		winapi.PlacePixels(s.frames[i].window.NativeHandle(), s.frames[i].bounds)
 	}
 	for i := range s.frames {
-		s.frames[i].window.Invalidate()
+		s.frames[i].canvas.Repaint()
 	}
 	s.frames[active].window.Focus()
 	// Activating the selector can let the shell taskbar reclaim its
@@ -162,7 +196,7 @@ func (c *capture) begin() error {
 	for i := range s.frames {
 		winapi.PlacePixels(s.frames[i].window.NativeHandle(), s.frames[i].bounds)
 	}
-	s.taskbars = winapi.LowerTaskbars()
+	s.taskbars = winapi.LowerTaskbars(s.taskbars)
 	c.showCaptureModes(s, s.frames[active].bounds)
 	return nil
 }
@@ -173,6 +207,7 @@ func (c *capture) closeSelection() {
 		return
 	}
 	c.active = nil
+	s.closeDelay()
 	c.closeCaptureModes(s)
 	if s.toolbar != nil {
 		s.toolbar.Destroy()
@@ -186,26 +221,24 @@ func (c *capture) closeSelection() {
 	winapi.RestoreForeground(s.previous)
 }
 
-func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
-	theme.Apply(ctx)
-	ctx.Root().Background(ui.Transparent)
-	if !s.ready {
-		return
-	}
-	accent := ctx.Theme().Accent
-	ctx.OnShortcut(0, ui.KeyEscape, c.closeSelection)
-	cursor := ui.CursorCrosshair
-	if s.toolbar != nil {
-		cursor = selectionCursor(s, winapi.CursorPosition())
-	}
-	ui.Box(ctx).Fill().Cursor(cursor).Draw(func(p *ui.Painter, r ui.Rect) {
+func (c *capture) overlay(s *selection, f *screenFrame) {
+	ui.Current().Root().Style(style.Background(style.Transparent))
+
+	ui.Shortcut(0, ui.KeyEscape, c.closeSelection)
+	ui.Box().Ref(&f.canvas).Style(style.Width(style.Fill), style.Height(style.Fill), style.Cursor(func() style.CursorShape {
+		return f.cursor.Get()
+	})).Draw(func(p *ui.Painter, r ui.Rect) {
+		if !s.ready {
+			return
+		}
+		accent := p.Theme().Resolve(style.Palette.Accent)
 		dx, dy := r.W/float32(f.bounds.Dx()), r.H/float32(f.bounds.Dy())
 		toRect := func(g image.Rectangle) ui.Rect {
 			return ui.Rect{X: r.X + float32(g.Min.X-f.bounds.Min.X)*dx, Y: r.Y + float32(g.Min.Y-f.bounds.Min.Y)*dy, W: float32(g.Dx()) * dx, H: float32(g.Dy()) * dy}
 		}
 		p.Image(f.picture, r, ui.FillBox)
 		cropped := s.region.Intersect(f.bounds)
-		shade := ui.Color{A: 135}
+		shade := style.RGBA(0, 0, 0, 135.0/255)
 		if s.windowPicture != nil {
 			p.Fill(r, shade, 0)
 			p.Image(s.windowPicture, toRect(s.region), ui.FillBox)
@@ -223,8 +256,8 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 				edge := ui.Rect{X: r.X + float32(full.Min.X)*dx, Y: r.Y + float32(full.Min.Y)*dy, W: float32(full.Dx()) * dx, H: float32(full.Dy()) * dy}
 				// A dark hairline under the accent keeps the outline visible on
 				// light content without changing its weight.
-				p.Stroke(ui.Rect{X: edge.X - 1, Y: edge.Y - 1, W: edge.W + 2, H: edge.H + 2}, ui.Color{A: 60}, 0, 1)
-				p.Stroke(edge, accent, 0, 2)
+				p.Border(ui.Rect{X: edge.X - 1, Y: edge.Y - 1, W: edge.W + 2, H: edge.H + 2}, style.RGBA(0, 0, 0, 60.0/255), 1, 0)
+				p.Border(edge, accent, 2, 0)
 			})
 		}
 		// Annotations draw after the shade and the selection border, clipped
@@ -258,19 +291,10 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			p.Clip(r, 0, func() {
 				hr := toRect(s.windowRect.Intersect(f.bounds))
 				if hr.W > 0 && hr.H > 0 {
-					p.Stroke(hr, accent, 0, 2)
-					p.Stroke(ui.Rect{X: hr.X - 1, Y: hr.Y - 1, W: hr.W + 2, H: hr.H + 2}, ui.Color{A: 60}, 0, 1)
+					p.Border(hr, accent, 2, 0)
+					p.Border(ui.Rect{X: hr.X - 1, Y: hr.Y - 1, W: hr.W + 2, H: hr.H + 2}, style.RGBA(0, 0, 0, 60.0/255), 1, 0)
 				}
 			})
-		}
-		// Countdown screens dim with a big number while a delayed capture is
-		// pending.
-		if s.delay != nil && s.delay.frame == f.index {
-			p.Fill(r, ui.Color{A: 70}, 0)
-			label := strconv.Itoa(s.delay.remaining)
-			const size float32 = 96
-			w, h := p.MeasureText(0, ui.Span{Text: label, Size: size})
-			p.Text(r.X+(r.W-w)/2, r.Y+(r.H-h)/2, label, size, ui.Color{R: 255, G: 255, B: 255, A: 235})
 		}
 		if s.hasCursor && cropped.Empty() == false || s.hasCursor && s.dragging {
 			cx := r.X + float32(s.cursor.X-f.bounds.Min.X)*dx
@@ -294,7 +318,7 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 				y := r.Y + float32(point.Y-f.bounds.Min.Y)*dy
 				outer := ui.Rect{X: x - handleSize/2, Y: y - handleSize/2, W: handleSize, H: handleSize}
 				inner := ui.Rect{X: x - handleSize/2 + 1, Y: y - handleSize/2 + 1, W: handleSize - 2, H: handleSize - 2}
-				p.Fill(outer, ui.Color{R: 255, G: 255, B: 255}, handleSize/2)
+				p.Fill(outer, style.RGB(255, 255, 255), handleSize/2)
 				p.Fill(inner, accent, handleSize/2-1)
 			}
 		}
@@ -314,15 +338,16 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			sx = max(0, min(sx, float32(f.bounds.Dx())-sample))
 			sy = max(0, min(sy, float32(f.bounds.Dy())-sample))
 			p.ImageRegion(f.picture, ui.Rect{X: sx, Y: sy, W: sample, H: sample}, ui.Rect{X: mx, Y: my, W: view, H: view}, ui.ImageOptions{})
-			p.Shadow(ui.Rect{X: mx, Y: my, W: view, H: view}, 0, 0, 2, 6, 0, ui.Color{A: 70})
-			p.Stroke(ui.Rect{X: mx, Y: my, W: view, H: view}, accent, 0, 1)
+			p.Shadow(ui.Rect{X: mx, Y: my, W: view, H: view}, 0, 0, 2, 6, 0, style.RGBA(0, 0, 0, 70.0/255))
+			p.Border(ui.Rect{X: mx, Y: my, W: view, H: view}, accent, 1, 0)
 			p.Fill(ui.Rect{X: mx + view/2, Y: my + 8, W: 1, H: view - 16}, guideColor(accent), 0)
 			p.Fill(ui.Rect{X: mx + 8, Y: my + view/2, W: view - 16, H: 1}, guideColor(accent), 0)
 		}
 		if !cropped.Empty() && s.region.Max.Sub(image.Pt(1, 1)).In(f.bounds) {
 			label := fmt.Sprintf("%d × %d", s.region.Dx(), s.region.Dy())
 			const labelSize float32 = 12
-			textW, textH := p.MeasureText(0, ui.Span{Text: label, Size: labelSize})
+			text := ui.ShapeText(label, style.FontSize(labelSize), 0)
+			textW, textH := text.Width, text.Height
 			boxW, boxH := textW+16, max(float32(24), textH+10)
 			bx := r.X + float32(s.region.Max.X-f.bounds.Min.X)*dx - boxW
 			by := r.Y + float32(s.region.Max.Y-f.bounds.Min.Y)*dy + 8
@@ -331,32 +356,61 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			}
 			bx = max(r.X+4, min(bx, r.X+r.W-boxW-4))
 			by = max(r.Y+4, min(by, r.Y+r.H-boxH-4))
-			p.Shadow(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, 6, 0, 2, 6, 0, ui.Color{A: 60})
-			p.Fill(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, ui.Color{R: 26, G: 24, B: 21, A: 232}, 6)
-			p.Stroke(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, ui.Color{R: 255, G: 255, B: 255, A: 30}, 6, 1)
-			p.Text(bx+(boxW-textW)/2, by+(boxH-textH)/2, label, labelSize, ui.Color{R: 255, G: 255, B: 255, A: 255})
+			p.Shadow(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, 6, 0, 2, 6, 0, style.RGBA(0, 0, 0, 60.0/255))
+			p.Fill(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, style.RGBA(26, 24, 21, 232.0/255), 6)
+			p.Border(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, style.RGBA(255, 255, 255, 30.0/255), 1, 6)
+			p.Text(text, bx+(boxW-textW)/2, by+(boxH-textH)/2, style.RGBA(255, 255, 255, 255.0/255))
 		}
-	}).HandleInput(func(ev ui.InputEvent) bool {
+	})
+	bindCapturePointer(f.canvas, func(ev captureInput) bool {
 		if c.active != s {
 			return false
 		}
-		if s.delay != nil {
-			// A countdown owns the screen until it fires or is cancelled.
+		if s.toolbar != nil {
+			point := winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y)
+			switch {
+			case s.windowPixels == nil && (s.adjusting || s.tool == toolNone || ev.Mods&ui.Shift != 0):
+				f.cursor.Set(selectionCursor(s, point))
+			case s.tool != toolNone && point.In(s.region):
+				f.cursor.Set(style.CursorCrosshair)
+			default:
+				f.cursor.Set(style.CursorDefault)
+			}
+		}
+		if s.delay != nil || s.dialogOpen || s.confirmReselect.Peek() {
 			return true
 		}
 		if s.pickWindow {
 			return c.handleWindowPick(s, f, ev)
 		}
+		if s.pickDisplay {
+			if ev.Kind == captureMove {
+				s.windowRect = f.bounds
+				c.invalidateSelection(s)
+			}
+			if ev.Kind == captureRelease && ev.Button == 0 && !ev.Canceled {
+				point := winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y)
+				for _, frame := range s.frames {
+					if point.In(frame.bounds) {
+						c.selectFullScreen(s, frame.bounds)
+						break
+					}
+				}
+			}
+			return true
+		}
 		if s.toolbar != nil {
-			if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
+			if s.windowPixels == nil && (s.adjusting || (ev.Kind == capturePress && ev.Mods&ui.Shift != 0 && s.text == nil)) {
+				return c.adjustSelection(s, f, ev)
+			}
+			if ev.Kind == capturePress || ev.Kind == captureRelease {
 				point := winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y)
 				if !point.In(s.region) {
 					c.keepToolbarVisible(s)
 				}
 			}
 			if s.tool != toolNone {
-				// An annotation tool owns the pointer; selection gestures wait
-				// until it is switched off.
+				// Unmodified pointer gestures draw with the active tool.
 				return c.annotatePointer(s, winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y), ev)
 			}
 			// Once the action bar owns keyboard input, the full-screen selector
@@ -370,7 +424,7 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 		}
 		pointer := func() image.Point { return winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y) }
 		switch ev.Kind {
-		case ui.InputPointerDown:
+		case capturePress:
 			if ev.Button != 0 {
 				return false
 			}
@@ -380,19 +434,19 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			}
 			s.cursor, s.hasCursor = s.start, true
 			s.dragging = true
-		case ui.InputPointerMove:
+		case captureMove:
 			s.cursor, s.hasCursor = pointer(), true
 			if !s.dragging {
 				if !c.disableSmartSelection {
 					s.windowRect = winapi.CaptureElementAt(s.cursor)
 				}
 				for _, frame := range s.frames {
-					frame.window.Invalidate()
+					frame.canvas.Repaint()
 				}
 				return true
 			}
 			s.region = selectionBounds(s.start, pointer()).Intersect(s.desktopBounds())
-		case ui.InputPointerUp:
+		case captureRelease:
 			if !s.dragging {
 				return false
 			}
@@ -412,7 +466,7 @@ func (c *capture) overlay(ctx *ui.Context, s *selection, f *screenFrame) {
 			return false
 		}
 		for _, frame := range s.frames {
-			frame.window.Invalidate()
+			frame.canvas.Repaint()
 		}
 		return true
 	})
@@ -505,10 +559,10 @@ func adjustedSelection(origin image.Rectangle, handle int, start, current image.
 	return r
 }
 
-func (c *capture) adjustSelection(s *selection, f *screenFrame, ev ui.InputEvent) bool {
+func (c *capture) adjustSelection(s *selection, f *screenFrame, ev captureInput) bool {
 	pointer := func() image.Point { return winapi.PointerPixels(f.window.NativeHandle(), ev.X, ev.Y) }
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case capturePress:
 		if ev.Button != 0 {
 			return true
 		}
@@ -522,13 +576,13 @@ func (c *capture) adjustSelection(s *selection, f *screenFrame, ev ui.InputEvent
 		// The action bar stays visible while the selection moves or resizes;
 		// hiding it made annotation feel like the bar had vanished.
 		return true
-	case ui.InputPointerMove:
+	case captureMove:
 		if s.dragging {
 			s.region = s.limitRegion(adjustedSelection(s.editOrigin, s.editHandle, s.editStart, pointer()), s.editHandle == selectionMove)
 		}
 		c.invalidateSelection(s)
 		return true
-	case ui.InputPointerUp:
+	case captureRelease:
 		if !s.dragging {
 			return true
 		}
@@ -544,7 +598,7 @@ func (c *capture) adjustSelection(s *selection, f *screenFrame, ev ui.InputEvent
 		s.toolbar.Focus()
 		c.raiseSelection(s)
 		return true
-	case ui.InputScroll:
+	case captureScroll:
 		return true
 	default:
 		return false
@@ -553,11 +607,11 @@ func (c *capture) adjustSelection(s *selection, f *screenFrame, ev ui.InputEvent
 
 func (c *capture) invalidateSelection(s *selection) {
 	for i := range s.frames {
-		s.frames[i].window.Invalidate()
+		s.frames[i].canvas.Repaint()
 	}
 }
 
-func selectionCursor(s *selection, point image.Point) ui.Cursor {
+func selectionCursor(s *selection, point image.Point) style.CursorShape {
 	handle := selectionMove
 	if s.dragging {
 		handle = s.editHandle
@@ -566,19 +620,19 @@ func selectionCursor(s *selection, point image.Point) ui.Cursor {
 	}
 	switch handle {
 	case 0, 4:
-		return ui.CursorResizeNWSE
+		return style.CursorResizeNWSE
 	case 2, 6:
-		return ui.CursorResizeNESW
+		return style.CursorResizeNESW
 	case 1, 5:
-		return ui.CursorResizeNS
+		return style.CursorResizeNS
 	case 3, 7:
-		return ui.CursorResizeEW
+		return style.CursorResizeEW
 	case selectionMove:
 		if s.dragging || point.In(s.region) {
-			return ui.CursorMove
+			return style.CursorMove
 		}
 	}
-	return ui.CursorDefault
+	return style.CursorDefault
 }
 
 func centeredRect(centre, size image.Point) image.Rectangle {
@@ -593,155 +647,20 @@ func (c *capture) showActions(s *selection, at image.Point) {
 		c.positionToolbarAt(s, at)
 		s.toolbar.ShowInactive()
 		s.toolbar.Focus()
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 		c.raiseSelection(s)
 		return
 	}
-	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: toolbarWidth, Height: 68, MinWidth: toolbarWidth, MinHeight: 68, MaxWidth: toolbarWidth, MaxHeight: 140, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: ui.View(func(ctx *ui.Context) {
-		theme.Apply(ctx)
-		ctx.Root().Background(ui.Transparent)
-		ctx.OnShortcut(ui.Ctrl, ui.KeyC, func() { c.copy(s) })
-		if s.text == nil {
-			ctx.OnShortcut(0, ui.KeyEscape, func() { c.escapeCapture(s) })
-			for _, step := range []struct {
-				key    ui.Key
-				dx, dy int
-			}{{ui.KeyLeft, -1, 0}, {ui.KeyRight, 1, 0}, {ui.KeyUp, 0, -1}, {ui.KeyDown, 0, 1}} {
-				ctx.OnShortcut(0, step.key, func() { c.nudge(s, step.dx, step.dy, false) })
-				ctx.OnShortcut(ui.Shift, step.key, func() { c.nudge(s, step.dx, step.dy, true) })
-			}
-			for _, mapping := range []struct {
-				key  ui.Key
-				tool annotateTool
-			}{{ui.KeyR, toolRect}, {ui.KeyE, toolEllipse}, {ui.KeyA, toolArrow}, {ui.KeyP, toolPen}, {ui.KeyT, toolText}, {ui.KeyM, toolMosaic}} {
-				tool := mapping.tool
-				ctx.OnShortcut(0, mapping.key, func() { c.pickTool(s, tool) })
-			}
-			ctx.OnShortcut(0, ui.KeyTab, func() { c.cycleColor(s) })
-			for _, stroke := range []struct {
-				key   ui.Key
-				index int
-			}{{ui.Key1, 0}, {ui.Key2, 1}, {ui.Key3, 2}} {
-				index := stroke.index
-				ctx.OnShortcut(0, stroke.key, func() { c.pickStroke(s, index) })
-			}
-			ctx.OnShortcut(ui.Ctrl, ui.KeyZ, func() { c.undoAnnotation(s) })
-			ctx.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyZ, func() { c.redoAnnotation(s) })
-			ctx.OnShortcut(0, ui.KeyD, func() { c.startDelay(s, 3) })
-			for _, adjust := range []struct {
-				key    ui.Key
-				second int
-			}{{ui.Key1, 1}, {ui.Key3, 3}, {ui.Key5, 5}} {
-				second := adjust.second
-				if s.delay != nil {
-					ctx.OnShortcut(ui.Shift, adjust.key, func() { c.startDelay(s, second) })
-				}
-			}
-		}
-		t := ctx.Theme()
-		extra := ""
-		switch {
-		case s.text != nil:
-			extra = "Enter 确认 · Esc 取消"
-		case s.delay != nil:
-			extra = fmt.Sprintf("延时截图 %d 秒…按 Esc 取消", s.delay.remaining)
-		case s.problem != "":
-			extra = s.problem
-		}
-		hint := ""
-		button := func(icon *ui.SVG, label string, selected bool, action func()) {
-			if annotateButton(ctx, icon, label, selected, action) {
-				hint = label
-			}
-		}
-		surface := ui.Box(ctx).Fill()
-		pointerX, _, _ := surface.PointerPosition()
-		surface.Children(func() {
-			ui.Column(ctx).Fill().Children(func() {
-				ui.Box(ctx).Width(toolbarWidth).Draw(func(p *ui.Painter, r ui.Rect) {
-					const radius float32 = 4
-					p.Shadow(r, radius, 0, 1, 4, 0, ui.Color{A: 34})
-					p.Fill(r, t.Background.Alpha(.96), radius)
-					p.Stroke(r, t.Border.Alpha(.8), radius, 1)
-				}).Children(func() {
-					ui.Column(ctx).Fill().Padding(4).Gap(3).Children(func() {
-						if s.text != nil {
-							c.annotateEditorRow(ctx, s)
-							return
-						}
-						ui.Row(ctx).FillWidth().Center().Gap(2).Children(func() {
-							button(lucide.Undo2(), "撤销标注 (Ctrl+Z)", false, func() { c.undoAnnotation(s) })
-							button(lucide.Redo2(), "重做标注 (Ctrl+Shift+Z)", false, func() { c.redoAnnotation(s) })
-							annotateSeparator(ctx)
-							for _, mapping := range []struct {
-								tool annotateTool
-								icon func() *ui.SVG
-							}{{toolRect, lucide.Square}, {toolEllipse, lucide.Circle}, {toolArrow, lucide.MoveUpRight}, {toolPen, lucide.Pencil}, {toolText, lucide.Type}, {toolMosaic, lucide.Grid3x3}} {
-								m := mapping
-								button(m.icon(), m.tool.label()+" ("+m.tool.hotkey()+")", s.tool == m.tool, func() { c.pickTool(s, m.tool) })
-							}
-							annotateSeparator(ctx)
-							col := annotateColors[s.color]
-							colorHint := "标注颜色 (Tab)：当前" + annotateColorNames[s.color]
-							swatches := ui.ButtonBase(ctx).Size(24, 24).Radius(4).Center().Background(ui.Color{R: col.R, G: col.G, B: col.B, A: col.A}).Label(colorHint)
-							if swatches.Hovered() {
-								hint = colorHint
-							}
-							if swatches.Clicked() {
-								c.cycleColor(s)
-							}
-							strokeLabel := []string{"细", "中", "粗"}[s.stroke]
-							strokeHint := "标注粗细 (1/2/3)：当前" + strokeLabel
-							strokes := ui.ButtonBase(ctx).Size(24, 24).Radius(4).Center().Background(t.Text.Alpha(0.08)).Label(strokeHint)
-							if strokes.Hovered() {
-								hint = strokeHint
-							}
-							strokes.Children(func() {
-								components.Text(ctx, strokeLabel).FontSize(design.FontHint).TextColor(t.Text)
-							})
-							if strokes.Clicked() {
-								c.pickStroke(s, (s.stroke+1)%len(annotateStrokes))
-							}
-							annotateSeparator(ctx)
-							button(lucide.Copy(), "复制截图 (Ctrl+C)", false, func() { c.copy(s) })
-							pinLabel := "贴图"
-							if c.pinKey != "" {
-								pinLabel += " (" + c.pinKey + ")"
-							}
-							button(lucide.Pin(), pinLabel, false, func() { c.pin(s) })
-							button(lucide.Timer(), "延时 3 秒 (D)", false, func() { c.startDelay(s, 3) })
-							annotateSeparator(ctx)
-							button(lucide.X(), "取消截图 (Esc)", false, c.closeSelection)
-						})
-					})
-				})
-				if extra == "" && hint != "" {
-					width, _ := ctx.MeasureText(0, ui.Span{Text: hint, Size: design.FontHint})
-					width = min(float32(toolbarWidth-8), float32(math.Ceil(float64(width)))+20)
-					left := min(max(pointerX-width/2, 4), toolbarWidth-width-4)
-					ui.Box(ctx).Width(toolbarWidth).Height(28).Children(func() {
-						ui.Box(ctx).Absolute().Left(left).Top(2).Width(width).Padding(3, 10).Radius(4).Center().Background(t.Background).Children(func() {
-							components.Text(ctx, hint).FontSize(design.FontHint).TextColor(t.Text).SingleLine().Ellipsis("…")
-						})
-					})
-				} else if extra != "" {
-					ui.Box(ctx).Width(toolbarWidth).Height(30).Children(func() {
-						ui.Column(ctx).Fill().Center().Children(func() {
-							components.Text(ctx, extra).FontSize(design.FontHint).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
-						})
-					})
-				}
-			})
-		})
-	})})
+	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: toolbarWidth, Height: toolbarHeight, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: ui.View(func() { c.toolbarView(s) })})
 	winapi.HideSystemChrome(s.toolbar.NativeHandle())
-	s.toolbar.OnClosed(func() {
-		if c.active == s {
+	toolbar := s.toolbar
+	toolbar.OnClosed(func() {
+		if c.active == s && s.toolbar == toolbar {
 			c.closeSelection()
 		}
 	})
 	s.toolbar.OnBlur(func() {
-		if c.active != s || s.adjusting || s.toolbar == nil {
+		if c.active != s || s.adjusting || s.dialogOpen || s.delay != nil || s.toolbar == nil {
 			return
 		}
 		c.raiseSelection(s)
@@ -754,22 +673,185 @@ func (c *capture) showActions(s *selection, at image.Point) {
 	s.toolbar.Focus()
 	c.raiseSelection(s)
 }
-func captureActionButton(ctx *ui.Context, icon *ui.SVG, label string, action func()) {
-	t := ctx.Theme()
-	b := ui.ButtonBase(ctx).Size(32, 32).Radius(4).TextColor(t.TextMuted).Label(label)
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		switch {
-		case b.Pressed():
-			p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}, t.Text.Alpha(.16), 4)
-		case b.Hovered():
-			p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}, t.Text.Alpha(.09), 4)
+func (c *capture) toolbarView(s *selection) {
+	ui.Current().Root().Style(style.Background(style.Transparent))
+	ui.Show(&s.confirmReselect, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() { s.confirmReselect.Set(false) })
+		ui.Row().Style(capturePanelStyle, style.Width(style.Fill), style.Height(38), style.Align(style.Center),
+			style.Padding(0, 8), style.Gap(6)).Children(func() {
+			ui.Text("重新选择会清除当前标注").Style(style.FontSize(design.FontButton))
+			ui.Spacer()
+			design.Button("取消", design.ButtonGhost).OnClick(func() { s.confirmReselect.Set(false) })
+			design.Button("确认重选", design.ButtonPrimary).OnClick(func() { c.reselect(s) })
+		})
+	}, func() { c.captureTools(s) })
+}
+
+func (c *capture) captureTools(s *selection) {
+	ui.Shortcut(ui.Ctrl, ui.KeyC, func() { c.copy(s) })
+	ui.Show(func() bool {
+		s.toolbarChanges.Get()
+		return s.text == nil
+	}, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() { c.escapeCapture(s) })
+		for _, step := range []struct {
+			key    ui.Key
+			dx, dy int
+		}{{ui.KeyLeft, -1, 0}, {ui.KeyRight, 1, 0}, {ui.KeyUp, 0, -1}, {ui.KeyDown, 0, 1}} {
+			ui.Shortcut(0, step.key, func() { c.nudge(s, step.dx, step.dy, false) })
+			ui.Shortcut(ui.Shift, step.key, func() { c.nudge(s, step.dx, step.dy, true) })
 		}
-	}).Children(func() {
-		ui.Box(ctx).Fill().Center().Children(func() { components.Icon(ctx, icon).Size(16, 16) })
+		for _, mapping := range []struct {
+			key  ui.Key
+			tool annotateTool
+		}{{ui.KeyR, toolRect}, {ui.KeyE, toolEllipse}, {ui.KeyA, toolArrow}, {ui.KeyP, toolPen}, {ui.KeyT, toolText}, {ui.KeyM, toolMosaic}} {
+			tool := mapping.tool
+			ui.Shortcut(0, mapping.key, func() { c.pickTool(s, tool) })
+		}
+		ui.Shortcut(0, ui.KeyTab, func() { c.cycleColor(s) })
+		for _, stroke := range []struct {
+			key   ui.Key
+			index int
+		}{{ui.Key1, 0}, {ui.Key2, 1}, {ui.Key3, 2}} {
+			index := stroke.index
+			ui.Shortcut(0, stroke.key, func() { c.pickStroke(s, index) })
+		}
+		ui.Shortcut(ui.Ctrl, ui.KeyZ, func() { c.undoAnnotation(s) })
+		ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyZ, func() { c.redoAnnotation(s) })
+		ui.Shortcut(0, ui.KeyD, func() { c.startDelay(s, 3) })
+		ui.Shortcut(ui.Ctrl, ui.KeyS, func() { c.saveCapture(s) })
+		type tooltip struct{ text func() string }
+		hovered := ui.NewSignal[*tooltip](nil)
+		pointerX := ui.NewSignal(float32(0))
+		describe := func(element ui.Element, text func() string) {
+			tip := &tooltip{text: text}
+			element.OnHover(func(over bool) {
+				if over {
+					hovered.Set(tip)
+				} else if hovered.Peek() == tip {
+					hovered.Set(nil)
+				}
+			})
+		}
+		button := func(icon *ui.SVG, label string, selected func() bool, action func()) ui.Element {
+			el := annotateButton(icon, label, selected, action)
+			describe(el, func() string { return label })
+			return el
+		}
+		surface := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).
+			OnPointerMove(func(x, _ float32) { pointerX.Set(x) })
+		surface.Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Row().Style(capturePanelStyle, style.Width(style.Fill), style.Height(38), style.NoShrink(true),
+					style.Padding(0, 5), style.Align(style.Center), style.Justify(style.Center), style.Gap(2)).Children(func() {
+					button(icons.Undo2(), "撤销标注 (Ctrl+Z)", nil, func() { c.undoAnnotation(s) }).Disabled(func() bool { s.toolbarChanges.Get(); return len(s.annotations) == 0 })
+					button(icons.Redo2(), "重做标注 (Ctrl+Shift+Z)", nil, func() { c.redoAnnotation(s) }).Disabled(func() bool { s.toolbarChanges.Get(); return len(s.redo) == 0 })
+					annotateSeparator()
+					for _, mapping := range []struct {
+						tool annotateTool
+						icon func() *ui.SVG
+					}{{toolRect, icons.Square}, {toolEllipse, icons.Circle}, {toolArrow, icons.MoveUpRight}, {toolPen, icons.Pencil}, {toolText, icons.Type}, {toolMosaic, icons.Grid3x3}} {
+						m := mapping
+						button(m.icon(), m.tool.label()+" ("+m.tool.hotkey()+")", func() bool { s.toolbarChanges.Get(); return s.tool == m.tool }, func() { c.pickTool(s, m.tool) })
+					}
+					annotateSeparator()
+					colorHint := func() string {
+						s.toolbarChanges.Get()
+						return "标注颜色 (Tab)：当前" + annotateColorNames[s.color]
+					}
+					swatches := ui.ButtonBase().Label(colorHint).Style(captureToolStyle).Children(func() {
+						ui.Box().Style(style.Width(13), style.Height(13), style.Radius(4), style.BorderWidth(1),
+							style.BorderColor(style.Palette.Text.Alpha(.26)),
+							style.Background(func() style.Color {
+								s.toolbarChanges.Get()
+								col := annotateColors[s.color]
+								return style.RGBA(col.R, col.G, col.B, float32(col.A)/255)
+							}))
+					})
+					describe(swatches, colorHint)
+					swatches.OnClick(func() {
+						if s.toolbar != nil {
+							captureChoiceMenu(s.toolbar, annotateColorNames[:], s.color, func(index int) { c.pickColor(s, index) })
+						}
+					})
+					strokeHint := func() string {
+						s.toolbarChanges.Get()
+						return "标注粗细 (1/2/3)：当前" + []string{"细", "中", "粗"}[s.stroke]
+					}
+					strokes := ui.ButtonBase().Label(strokeHint).Style(captureToolStyle)
+					describe(strokes, strokeHint)
+					strokes.Children(func() {
+						ui.Box().Style(style.Width(14), style.Radius(3), style.Background(style.Palette.Text), style.Height(func() float32 {
+							s.toolbarChanges.Get()
+							return float32(2 + s.stroke)
+						}))
+					})
+					strokes.OnClick(func() {
+						if s.toolbar != nil {
+							captureChoiceMenu(s.toolbar, []string{"细", "中", "粗"}, s.stroke, func(index int) { c.pickStroke(s, index) })
+						}
+					})
+					annotateSeparator()
+					const copyLabel = "复制截图 (Ctrl+C)"
+					describe(captureOutputButton(icons.Copy(), copyLabel, true, func() { c.copy(s) }), func() string { return copyLabel })
+					pinLabel := func() string {
+						s.toolbarChanges.Get()
+						if c.pinKey == "" {
+							return "贴图"
+						}
+						return "贴图 (" + c.pinKey + ")"
+					}
+					pin := captureOutputButton(icons.Pin(), "", false, func() { c.pin(s) }).Label(pinLabel)
+					describe(pin, pinLabel)
+					const saveLabel = "保存 PNG (Ctrl+S)"
+					describe(captureOutputButton(icons.Download(), saveLabel, false, func() { c.saveCapture(s) }), func() string { return saveLabel })
+					annotateSeparator()
+					const resetLabel = "重新选择截图范围"
+					button(icons.RotateCcw(), resetLabel, nil, func() { c.requestReselect(s) })
+					button(icons.Timer(), "3 秒后重新捕获当前目标 (D)", nil, func() { c.startDelay(s, 3) })
+					button(icons.X(), "取消截图 (Esc)", nil, c.closeSelection)
+				})
+				status := ui.NewMemo(func() string {
+					s.toolbarChanges.Get()
+					return s.problem
+				})
+				showToolbarHint(func() string {
+					if message := status.Get(); message != "" {
+						return message
+					}
+					if tip := hovered.Get(); tip != nil {
+						return tip.text()
+					}
+					return ""
+				}, func() float32 {
+					if status.Get() != "" {
+						return float32(toolbarWidth) / 2
+					}
+					return pointerX.Get()
+				})
+			})
+		})
+	}, func() { c.annotateEditorRow(s) })
+}
+
+func captureActionButton(icon *ui.SVG, label string, action func()) {
+	design.IconButton(icon, label, design.IconButtonPlain).OnClick(action)
+}
+
+func showToolbarHint(text func() string, pointerX func() float32) {
+	width := ui.NewMemo(func() float32 {
+		layout := ui.ShapeText(text(), style.FontSize(design.FontHint), 0)
+		return min(float32(toolbarWidth-8), float32(math.Ceil(float64(layout.Width)))+20)
 	})
-	if b.Clicked() {
-		action()
-	}
+	ui.Show(func() bool { return text() != "" }, func() {
+		ui.Box().Style(style.Position(style.Absolute), style.Bottom(2), style.Width(width),
+			style.Left(func() float32 { return min(max(pointerX()-width.Get()/2, 4), toolbarWidth-width.Get()-4) }),
+			style.Padding(3, 10), style.Radius(6), style.Background(style.Palette.Text)).
+			Children(func() {
+				ui.Text(text).Style(style.FontSize(design.FontHint), style.TextColor(style.Palette.Background),
+					style.MaxLines(1), style.NoWrap(true), style.Ellipsis("…"))
+			})
+	})
 }
 
 func (c *capture) positionToolbar(s *selection) {
@@ -818,11 +900,10 @@ func toolbarBounds(region, monitor image.Rectangle, size image.Point, dpi int) i
 }
 
 func toolbarSize(s *selection) image.Point {
-	switch {
-	case s.text != nil, s.delay != nil, s.problem != "":
-		return image.Pt(toolbarWidth, 72)
+	if s.text != nil {
+		return image.Pt(textToolbarWidth, textToolbarHeight)
 	}
-	return image.Pt(toolbarWidth, 68)
+	return image.Pt(toolbarWidth, toolbarHeight)
 }
 
 func (c *capture) raiseSelection(s *selection) {
@@ -852,7 +933,7 @@ func cropFrames(region image.Rectangle, frames []screenFrame) *image.RGBA {
 }
 
 func (c *capture) copy(s *selection) {
-	if c.active != s || s.delay != nil {
+	if c.active != s || s.delay != nil || s.dialogOpen {
 		return
 	}
 	c.commitText(s)
@@ -864,14 +945,14 @@ func (c *capture) copy(s *selection) {
 	if err != nil {
 		s.problem = "复制失败，请重试。"
 		c.positionToolbar(s)
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 		return
 	}
 	c.closeSelection()
 }
 
 func (c *capture) pin(s *selection) {
-	if c.active != s || s.delay != nil || s.region.Empty() {
+	if c.active != s || s.delay != nil || s.dialogOpen || s.region.Empty() {
 		return
 	}
 	c.commitText(s)
@@ -882,45 +963,48 @@ func (c *capture) pin(s *selection) {
 	c.showPin(pixels, region, transparent)
 }
 
-func (c *capture) pinFromShortcut() bool {
+func (c *capture) pinFromShortcut() error {
 	if s := c.active; s != nil {
-		if s.delay != nil || s.windowBusy || s.dragging || s.draftFlat != nil {
-			return false
+		if s.delay != nil || s.windowBusy || s.dragging || s.draftFlat != nil || s.dialogOpen {
+			return fmt.Errorf("截图正在处理中，请稍后再贴图")
 		}
 		if s.toolbar != nil && !s.region.Empty() {
 			c.pin(s)
-			return true
+			return nil
 		}
 	}
 	data := mygo.Clipboard.ReadImage()
 	if len(data) == 0 {
-		return false
+		return fmt.Errorf("剪贴板中没有图片")
 	}
 	pixels, err := png.Decode(bytes.NewReader(data))
 	if err != nil || pixels.Bounds().Empty() {
-		return false
+		return fmt.Errorf("无法读取剪贴板图片")
 	}
 	area := winapi.MonitorWorkArea(winapi.CursorPosition())
 	if area.Empty() {
-		return false
+		return fmt.Errorf("无法确定贴图所在的屏幕")
 	}
 	c.closeSelection()
 	centre := area.Min.Add(area.Size().Div(2))
 	c.showPin(pixels, centeredRect(centre, pixels.Bounds().Size()), true)
-	return true
+	return nil
 }
 
 func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparent bool) {
 	bitmap := ui.NewBitmap(pixels)
 	original := region
-	pin := &pinWindow{}
+	c.nextPinID++
+	pin := &pinWindow{id: c.nextPinID, size: pixels.Bounds().Size()}
 	var w *mygo.Window
 	var start image.Point
 	var initial image.Rectangle
 	dragging := false
 	opacity := 1.0
-	// shownAt is when the scale hint last appeared, zero when it is hidden.
-	var shownAt time.Time
+	var zoomLabel ui.Signal[string]
+	var hovered ui.Signal[bool]
+	var zoomHintTimer *time.Timer
+	var zoomHintGeneration uint64
 	// centre tracks the pin's current location so zoom and reset keep it there.
 	centre := image.Pt(region.Min.X+region.Dx()/2, region.Min.Y+region.Dy()/2)
 	scale := 1.0
@@ -963,28 +1047,20 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 			})
 		})
 	}
-	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: transparent, Content: ui.View(func(ctx *ui.Context) {
-		theme.Apply(ctx)
-		t := ctx.Theme()
-		frame := ui.Box(ctx).Fill()
+	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: transparent, Content: ui.View(func() {
+		frame := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
 		if transparent {
-			ctx.Root().Background(ui.Transparent)
+			ui.Current().Root().Style(style.Background(style.Transparent))
 		} else {
-			frame.BorderWidth(1).BorderColor(t.Text.Alpha(0.18))
+			frame.Style(style.BorderWidth(1), style.BorderColor(style.Palette.Text.Alpha(0.18)))
 		}
-		through := w.IgnoresMouseEvents()
-		if through {
-			frame.BorderColor(t.Accent.Alpha(0.9))
-		}
+		frame.OnHover(hovered.Set).Style(style.When(pin.through.Get,
+			style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(.9))))
 		frame.Children(func() {
-			components.Image(ctx, bitmap).Fill().Cursor(ui.CursorGrab).HandleInput(func(ev ui.InputEvent) bool {
+			bindCapturePointer(ui.Image(bitmap).Element.Style(style.Width(style.Fill), style.Height(style.Fill), style.Cursor(style.CursorGrab)), func(ev captureInput) bool {
 				hwnd := w.NativeHandle()
 				switch ev.Kind {
-				case ui.InputPointerDown:
-					if ev.Button == 1 {
-						w.Destroy()
-						return true
-					}
+				case capturePress:
 					if ev.Button != 0 {
 						return false
 					}
@@ -1008,18 +1084,22 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 						zoomMu.Unlock()
 						size := image.Pt(max(1, int(math.Round(float64(original.Dx())*scale))), max(1, int(math.Round(float64(original.Dy())*scale))))
 						winapi.MoveResizePixels(hwnd, centeredRect(centre, size))
-						shownAt = time.Time{}
+						zoomLabel.Set("")
 						return true
 					}
 					start, initial, dragging = winapi.PointerPixels(hwnd, ev.X, ev.Y), winapi.WindowPixels(hwnd), true
-				case ui.InputPointerMove:
+				case captureMove:
 					if !dragging {
 						return false
 					}
 					rect := initial.Add(winapi.CursorPosition().Sub(start))
 					winapi.MoveResizePixels(hwnd, rect)
 					centre = image.Pt(rect.Min.X+rect.Dx()/2, rect.Min.Y+rect.Dy()/2)
-				case ui.InputPointerUp:
+				case captureRelease:
+					if ev.Button == 1 && !ev.Canceled {
+						mygo.NewMenu(c.pinActions(pin, false)).Popup(w)
+						return true
+					}
 					if !dragging {
 						return false
 					}
@@ -1029,7 +1109,7 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 						winapi.MoveResizePixels(hwnd, rect)
 						centre = image.Pt(rect.Min.X+rect.Dx()/2, rect.Min.Y+rect.Dy()/2)
 					}
-				case ui.InputScroll:
+				case captureScroll:
 					if ev.DY == 0 {
 						return false
 					}
@@ -1047,39 +1127,50 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 						return true
 					}
 					scheduleZoom(next)
-					shownAt = ctx.Now()
-					ctx.After(pinHintDuration)
+
+					zoomLabel.Set(fmt.Sprintf("%d%%", int(math.Round(next*100))))
+					if zoomHintTimer != nil {
+						zoomHintTimer.Stop()
+					}
+					zoomHintGeneration++
+					generation := zoomHintGeneration
+					zoomHintTimer = time.AfterFunc(pinHintDuration, func() {
+						mygo.RunOnMain(func() {
+							if !w.IsDestroyed() && generation == zoomHintGeneration {
+								zoomLabel.Set("")
+							}
+						})
+					})
 					return true
 				default:
 					return false
 				}
 				return true
 			})
-			if !shownAt.IsZero() && ctx.Now().Sub(shownAt) > pinHintDuration {
-				shownAt = time.Time{}
-			}
-			if through {
-				ui.Box(ctx).Absolute().Top(4).Right(4).Size(22, 22).Center().Radius(design.RadiusKeycap).Background(t.Background).Children(func() {
-					components.Icon(ctx, lucide.EyeOff()).Size(14, 14).TextColor(t.Accent)
+			ui.Show(&pin.through, func() {
+				ui.Row().Style(style.Position(style.Absolute), style.Top(4), style.Right(4), style.Align(style.Center), style.Justify(style.Center), style.Gap(4), style.Padding(0, 5), style.Radius(design.RadiusKeycap), style.Background(style.Palette.Background), style.Height(22)).Children(func() {
+					ui.Icon(icons.EyeOff()).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.Accent))
+					ui.Textf("%d", pin.id).Style(style.FontSize(design.FontKeycap))
 				})
-			} else if frame.Hovered() || !shownAt.IsZero() {
-				ui.Row(ctx).Absolute().Top(4).Right(4).Gap(design.SpaceXS).Children(func() {
-					if !shownAt.IsZero() {
-						label := fmt.Sprintf("%d%%", int(math.Round(scale*100)))
-						box := ui.Box(ctx).Padding(5, 2).Radius(design.RadiusKeycap).Background(ui.Color{R: 26, G: 24, B: 21, A: 200})
-						box.Children(func() {
-							components.Text(ctx, label).FontSize(design.FontKeycap).TextColor(ui.Color{R: 255, G: 255, B: 255})
+			}, func() {
+				ui.Show(func() bool { return hovered.Get() || zoomLabel.Get() != "" }, func() {
+					ui.Row().Style(style.Position(style.Absolute), style.Top(4), style.Right(4), style.Gap(design.SpaceXS)).Children(func() {
+						ui.Show(func() bool { return zoomLabel.Get() != "" }, func() {
+							box := ui.Box().Style(style.Padding(5, 2), style.Radius(design.RadiusKeycap), style.Background(style.RGBA(26, 24, 21, 200.0/255)))
+							box.Children(func() {
+								ui.Text(&zoomLabel).Style(style.FontSize(design.FontKeycap), style.TextColor(style.RGB(255, 255, 255)))
+							})
 						})
-					}
-					components.IconButton(ctx, lucide.EyeOff(), "鼠标穿透：点击落到下层窗口，用托盘「贴图」找回", components.IconButtonCompact).OnClick(func() {
-						pin.setClickThrough(true)
-						if c.changed != nil {
-							c.changed()
-						}
+						design.IconButton(icons.EyeOff(), "鼠标穿透：点击落到下层窗口，用托盘「贴图」找回", design.IconButtonCompact).OnClick(func() {
+							pin.setClickThrough(true)
+							if c.changed != nil {
+								c.changed()
+							}
+						})
+						design.IconButton(icons.X(), "关闭贴图", design.IconButtonCompact).OnClick(func() { w.Destroy() })
 					})
-					components.IconButton(ctx, lucide.X(), "关闭贴图", components.IconButtonCompact).OnClick(func() { w.Destroy() })
 				})
-			}
+			})
 		})
 	})})
 	winapi.HideSystemChrome(w.NativeHandle())
@@ -1087,6 +1178,9 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 	pin.window = w
 	c.pins = append(c.pins, pin)
 	w.OnClosed(func() {
+		if zoomHintTimer != nil {
+			zoomHintTimer.Stop()
+		}
 		zoomMu.Lock()
 		pinClosed = true
 		zoomMu.Unlock()
@@ -1128,15 +1222,15 @@ func (c *capture) closePins() {
 // mode, so the pins answer input again and can be managed.
 func (c *capture) showPins() {
 	for _, pin := range c.pins {
-		pin.setClickThrough(false)
-		pin.window.SetAlwaysOnTop(false)
-		pin.window.SetAlwaysOnTop(true)
-		pin.window.ShowInactive()
+		c.showPinWindow(pin)
+	}
+	if c.changed != nil {
+		c.changed()
 	}
 }
 
-func guideColor(accent ui.Color) ui.Color {
-	return ui.Color{R: accent.R, G: accent.G, B: accent.B, A: 90}
+func guideColor(accent style.Color) style.Color {
+	return style.RGBA(accent.R, accent.G, accent.B, 0.35294117647058826)
 }
 
 // nudge moves the selection by one pixel, or resizes it from the bottom-right
@@ -1156,7 +1250,7 @@ func (c *capture) nudge(s *selection, dx, dy int, resize bool) {
 	}
 	s.region = s.limitRegion(next, !resize)
 	for _, frame := range s.frames {
-		frame.window.Invalidate()
+		frame.canvas.Repaint()
 	}
 	if s.toolbar != nil {
 		c.positionToolbar(s)
@@ -1195,59 +1289,73 @@ func (s *selection) limitRegion(next image.Rectangle, moving bool) image.Rectang
 
 // annotateEditorRow is the row the text tool edits in. A real text field keeps
 // IME composition and Enter handling predictable.
-func (c *capture) annotateEditorRow(ctx *ui.Context, s *selection) {
-	t := ctx.Theme()
+func (c *capture) annotateEditorRow(s *selection) {
 	editor := s.text
-	ui.Row(ctx).FillWidth().Gap(3).AlignItems(ui.Center).Children(func() {
-		ctx.Key("annotation-text")
-		box := components.TextBox(ctx, &editor.value, components.TextBoxOptions{}).Label("标注文字").Placeholder("输入标注文字，Enter 确认").FillWidth().AutoFocus()
-		box.OnChange(func() { c.updateTextPreview(s) })
+	ui.Row().Style(capturePanelStyle, style.Width(style.Fill), style.Height(style.Fill), style.Padding(4),
+		style.Gap(4), style.Align(style.Center)).Children(func() {
+		value := ui.NewSignal(editor.value)
+		box := ui.TextInput(value).Placeholder("输入标注文字")
+		box.Element.Label("标注文字").Style(style.Grow(1), style.MinWidth(0), style.Height(31),
+			style.Background(style.Palette.Background), style.Padding(0, 8),
+			style.Focused(style.BorderColor(style.Palette.Accent.Alpha(.55)))).
+			FocusRingColor(style.Palette.Accent.Alpha(.55)).AutoFocus()
+		box.OnChange(func() { editor.value = value.Peek(); c.updateTextPreview(s) })
 		box.OnSubmit(func() { c.commitText(s) })
-		if !box.Composing() {
-			ctx.OnShortcut(0, ui.KeyEscape, func() { c.finishTextEdit(s) })
-		}
-		components.IconButton(ctx, lucide.Check(), "确认文字", components.IconButtonCompact).OnClick(func() { c.commitText(s) })
-		ui.Box(ctx).Width(1).Height(16).Shrink(0).Background(t.Border)
-		components.IconButton(ctx, lucide.X(), "取消文字 (Esc)", components.IconButtonCompact).OnClick(func() { c.finishTextEdit(s) })
+		box.OnTextKey(func(key ui.TextKey) bool {
+			if key.Key == ui.KeyEscape {
+				c.finishTextEdit(s)
+				return true
+			}
+			return false
+		})
+		captureOutputButton(icons.Check(), "确认文字", true, func() { c.commitText(s) }).Tooltip("确认文字 (Enter)")
+		design.IconButton(icons.X(), "取消文字 (Esc)", design.IconButtonCompact).OnClick(func() { c.finishTextEdit(s) })
 	})
 }
 
 // annotateButton is one action-bar button; selected draws an accent fill so
 // the active tool and toggles read at a glance.
-func annotateButton(ctx *ui.Context, icon *ui.SVG, label string, selected bool, action func()) bool {
-	t := ctx.Theme()
-	b := ui.ButtonBase(ctx).Size(26, 26).Radius(4).Label(label)
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		switch {
-		case selected:
-			p.Fill(r, t.Accent.Alpha(0.24), 4)
-			p.Stroke(r, t.Accent.Alpha(0.5), 4, 1)
-		case b.Pressed():
-			p.Fill(ui.Rect{X: r.X + 3, Y: r.Y + 3, W: r.W - 6, H: r.H - 6}, t.Text.Alpha(0.16), 4)
-		case b.Hovered():
-			p.Fill(ui.Rect{X: r.X + 3, Y: r.Y + 3, W: r.W - 6, H: r.H - 6}, t.Text.Alpha(0.09), 4)
-		}
-	}).Children(func() {
-		ui.Box(ctx).Fill().Center().Children(func() {
-			components.Icon(ctx, icon).Size(15, 15).TextColor(t.Text)
-		})
-	})
-	hovered := b.Hovered()
-	if b.Clicked() {
-		action()
+func annotateButton(icon *ui.SVG, label string, selected func() bool, action func()) ui.Element {
+	button := ui.ButtonBase().Label(label).OnClick(action).
+		Style(captureToolStyle)
+	if selected != nil {
+		button.Style(style.When(selected,
+			style.Background(style.Palette.Accent.Alpha(.16)), style.BorderWidth(1),
+			style.BorderColor(style.Palette.Accent.Alpha(.3)), style.Hover(style.Background(style.Palette.Accent.Alpha(.22)))))
 	}
-	return hovered
+	return button.Children(func() {
+		icon := ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted))
+		if selected != nil {
+			icon.Style(style.When(selected, style.TextColor(style.Palette.Accent)))
+		}
+	})
 }
 
-func annotateSeparator(ctx *ui.Context) {
-	ui.Box(ctx).Width(1).Height(16).Shrink(0).Background(ctx.Theme().Border)
+func captureOutputButton(icon *ui.SVG, label string, primary bool, action func()) ui.Element {
+	button := ui.ButtonBase().Label(label).OnClick(action).
+		Style(captureToolStyle)
+	tone := style.Palette.Text
+	if primary {
+		tone = style.Palette.AccentText
+		button.Style(style.Background(style.Palette.Accent), style.Hover(style.Background(style.Palette.AccentHover)),
+			style.Pressed(style.Background(style.Palette.AccentPressed)))
+	} else {
+		button.Style(style.Background(style.Palette.Accent.Alpha(.10)),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(.16))))
+	}
+	return button.Children(func() {
+		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(tone))
+	})
 }
 
-// annotatePointer handles the pointer while an annotation tool is active; the
-// selection move/resize gestures are suspended for the time being.
-func (c *capture) annotatePointer(s *selection, pointer image.Point, ev ui.InputEvent) bool {
+func annotateSeparator() {
+	ui.Box().Style(style.Width(1), style.Height(16), style.NoShrink(true), style.Background(style.Palette.Border))
+}
+
+// annotatePointer handles drawing gestures while an annotation tool is active.
+func (c *capture) annotatePointer(s *selection, pointer image.Point, ev captureInput) bool {
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case capturePress:
 		if ev.Button != 0 {
 			return true
 		}
@@ -1274,14 +1382,14 @@ func (c *capture) annotatePointer(s *selection, pointer image.Point, ev ui.Input
 		}
 		c.invalidateCapture(s)
 		return true
-	case ui.InputPointerMove:
+	case captureMove:
 		if s.draftFlat == nil {
 			return true
 		}
 		c.moveAnnotation(s, pointer)
 		c.invalidateSelection(s)
 		return true
-	case ui.InputPointerUp:
+	case captureRelease:
 		if ev.Button != 0 || s.draftFlat == nil {
 			return true
 		}
@@ -1293,7 +1401,7 @@ func (c *capture) annotatePointer(s *selection, pointer image.Point, ev ui.Input
 		c.moveAnnotation(s, pointer)
 		c.finishAnnotation(s)
 		return true
-	case ui.InputScroll:
+	case captureScroll:
 		return true
 	default:
 		return false
@@ -1365,7 +1473,7 @@ func (c *capture) finishAnnotation(s *selection) {
 	})
 	s.redo = nil
 	if s.toolbar != nil {
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
 
@@ -1374,98 +1482,6 @@ func (c *capture) finishAnnotation(s *selection) {
 func (c *capture) invalidateCapture(s *selection) {
 	c.invalidateSelection(s)
 	c.raiseSelection(s)
-}
-
-// startDelay begins a countdown that ends in a full-monitor capture of the
-// monitor under the cursor. Another press with a new duration reschedules.
-func (c *capture) startDelay(s *selection, seconds int) {
-	if c.active != s || seconds <= 0 || s.dragging {
-		return
-	}
-	cursor := winapi.CursorPosition()
-	frame := -1
-	for i, f := range s.frames {
-		if cursor.In(f.bounds) {
-			frame = i
-			break
-		}
-	}
-	if frame < 0 {
-		return
-	}
-	delay := &delayState{frame: frame, remaining: seconds}
-	s.delay = delay
-	s.problem = ""
-	s.text = nil
-	s.draftFlat, s.draftPicture, s.draftPoints = nil, nil, nil
-	c.invalidateCapture(s)
-	c.positionToolbar(s)
-	if s.toolbar != nil {
-		s.toolbar.Invalidate()
-	}
-	time.AfterFunc(time.Second, func() {
-		mygo.RunOnMain(func() { c.tickDelay(s, delay) })
-	})
-}
-
-func (c *capture) tickDelay(s *selection, delay *delayState) {
-	if c.active != s || s.delay != delay {
-		return
-	}
-	delay.remaining--
-	if delay.remaining <= 0 {
-		s.delay = nil
-		c.finishDelay(s, delay.frame)
-		return
-	}
-	c.invalidateCapture(s)
-	if s.toolbar != nil {
-		s.toolbar.Invalidate()
-	}
-	time.AfterFunc(time.Second, func() {
-		mygo.RunOnMain(func() { c.tickDelay(s, delay) })
-	})
-}
-
-func (c *capture) finishDelay(s *selection, target int) {
-	cursor := winapi.CursorPosition()
-	s.toolbar.Hide()
-	for _, frame := range s.frames {
-		frame.window.Hide()
-	}
-	winapi.RestoreTaskbars(s.taskbars)
-	winapi.FlushDesktopComposition()
-	pixels := make([]*image.RGBA, len(s.frames))
-	s.problem = ""
-	for index, frame := range s.frames {
-		if cursor.In(frame.bounds) {
-			target = index
-		}
-		fresh, err := winapi.Grab(frame.bounds)
-		if err != nil {
-			s.problem = "延时截图失败，请重试。"
-			break
-		}
-		pixels[index] = fresh
-	}
-	if s.problem == "" {
-		s.windowPixels, s.windowPicture = nil, nil
-		for index := range s.frames {
-			frame := &s.frames[index]
-			frame.pixels = pixels[index]
-			frame.picture.Update(frame.pixels)
-		}
-		s.region = s.frames[target].bounds
-		s.annotations, s.redo, s.mosaicColors = nil, nil, nil
-	}
-	for _, frame := range s.frames {
-		frame.window.ShowInactive()
-	}
-	c.invalidateSelection(s)
-	centre := s.region.Min.Add(s.region.Size().Div(2))
-	c.showActions(s, centre)
-	c.positionToolbar(s)
-	s.taskbars = winapi.LowerTaskbars()
 }
 
 // commitText turns the editor's value into a text annotation.
@@ -1509,12 +1525,9 @@ func (c *capture) finishTextEdit(s *selection) {
 func (c *capture) refreshTextEditor(s *selection) {
 	if s.toolbar != nil {
 		c.positionToolbar(s)
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
-
-// toolbarWidth is the fixed width of the single-row action bar.
-const toolbarWidth = 436
 
 // pickTool selects or toggles an annotation tool and clears any draft.
 func (c *capture) pickTool(s *selection, tool annotateTool) {
@@ -1529,16 +1542,29 @@ func (c *capture) pickTool(s *selection, tool annotateTool) {
 	s.draftFlat, s.draftPicture, s.draftPoints = nil, nil, nil
 	c.invalidateCapture(s)
 	if s.toolbar != nil {
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
 
 func (c *capture) cycleColor(s *selection) {
-	s.color = (s.color + 1) % len(annotateColors)
+	c.pickColor(s, (s.color+1)%len(annotateColors))
+}
+
+func (c *capture) pickColor(s *selection, index int) {
+	s.color = index
 	c.invalidateCapture(s)
 	if s.toolbar != nil {
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 	}
+}
+
+func captureChoiceMenu(toolbar *mygo.Window, options []string, selected int, choose func(int)) {
+	items := make([]*mygo.MenuItem, 0, len(options))
+	for i, label := range options {
+		items = append(items, &mygo.MenuItem{Label: label, Type: mygo.MenuItemRadio, Checked: i == selected,
+			Click: func(*mygo.MenuItem, *mygo.Window) { choose(i) }})
+	}
+	mygo.NewMenu(items).Popup(toolbar)
 }
 
 func (c *capture) pickStroke(s *selection, index int) {
@@ -1548,7 +1574,7 @@ func (c *capture) pickStroke(s *selection, index int) {
 	s.stroke = index
 	c.invalidateCapture(s)
 	if s.toolbar != nil {
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
 
@@ -1561,7 +1587,7 @@ func (c *capture) undoAnnotation(s *selection) {
 	s.redo = append(s.redo, last)
 	c.invalidateCapture(s)
 	if s.toolbar != nil {
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
 
@@ -1574,7 +1600,7 @@ func (c *capture) redoAnnotation(s *selection) {
 	s.annotations = append(s.annotations, last)
 	c.invalidateCapture(s)
 	if s.toolbar != nil {
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
 
@@ -1583,9 +1609,8 @@ func (c *capture) redoAnnotation(s *selection) {
 func (c *capture) escapeCapture(s *selection) {
 	switch {
 	case s.delay != nil:
-		s.delay = nil
-		c.invalidateCapture(s)
-		c.positionToolbar(s)
+		c.cancelDelay(s)
+		return
 	case s.text != nil:
 		c.finishTextEdit(s)
 		return
@@ -1600,7 +1625,7 @@ func (c *capture) escapeCapture(s *selection) {
 		c.closeSelection()
 	}
 	if s.toolbar != nil {
-		s.toolbar.Invalidate()
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
 

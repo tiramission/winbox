@@ -6,10 +6,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
-	"github.com/oneo-me/onevra/source/theme"
+	"github.com/tiramission/winbox/source/internal/icons"
 )
 
 const (
@@ -41,20 +40,19 @@ const (
 )
 
 // PageTitle is the heading of a settings-like page.
-func PageTitle(c *ui.Context, text string) ui.Element {
-	return components.Text(c, text).FontSize(FontTitle).Bold()
+func PageTitle(text string) ui.Element {
+	return ui.Text(text).Style(s.FontSize(FontTitle), s.FontWeight(s.Bold))
 }
 
 // Card is a bordered surface that groups related settings.
-func Card(c *ui.Context, title, description string, body func()) ui.Element {
-	t := c.Theme()
-	card := ui.Column(c).FillWidth().Gap(SpaceS + 2).Padding(SpaceL)
-	card.Background(t.Surface).BorderWidth(1).BorderColor(t.Border).Radius(RadiusCard)
-	card.Shadow(0, 1, 3, 0, t.Text.Alpha(0.06))
+func Card(title, description string, body func()) ui.Element {
+	card := ui.Column().Style(s.Width(s.Fill), s.Gap(SpaceS+2), s.Padding(SpaceL))
+	card.Style(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(RadiusCard))
+	card.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: s.Palette.Text.Alpha(0.06)}))
 	card.Children(func() {
-		components.Text(c, title).FontSize(FontCard).Bold()
+		ui.Text(title).Style(s.FontSize(FontCard), s.FontWeight(s.Bold))
 		if description != "" {
-			components.Text(c, description).FontSize(FontHint).TextColor(t.TextMuted).Wrap()
+			ui.Text(description).Style(s.FontSize(FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
 		}
 		body()
 	})
@@ -63,27 +61,25 @@ func Card(c *ui.Context, title, description string, body func()) ui.Element {
 
 // Keycap is a short keyboard shortcut shown as a physical key. Every keycap is
 // the same height and has a minimum width, so a row of hints lines up.
-func Keycap(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
+func Keycap(label string) ui.Element {
 	width := float32(KeycapMinWidth)
 	if label == "↑↓" {
 		width = float32(KeycapWideWidth)
 	}
-	cap := ui.Box(c).Height(KeycapHeight).MinWidth(width).Radius(RadiusKeycap).Center()
-	cap.Padding(0, KeycapPadding)
-	cap.Background(t.Text.Alpha(0.06)).BorderWidth(1).BorderColor(t.Border)
+	cap := ui.Box().Style(s.Height(KeycapHeight), s.MinWidth(width), s.Radius(RadiusKeycap), s.Align(s.Center), s.Justify(s.Center))
+	cap.Style(s.Padding(0, KeycapPadding))
+	cap.Style(s.Background(s.Palette.Text.Alpha(0.06)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	cap.Children(func() {
-		components.Text(c, label).FontSize(FontKeycap).TextColor(t.TextMuted).SingleLine()
+		ui.Text(label).Style(s.FontSize(FontKeycap), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.MaxLines(1))
 	})
 	return cap
 }
 
 // Hint is one shortcut and what it does, used in the launcher footer.
-func Hint(c *ui.Context, key, label string) ui.Element {
-	t := c.Theme()
-	return ui.Row(c).Gap(SpaceXS).Children(func() {
-		Keycap(c, key)
-		components.Text(c, label).FontSize(FontHint).TextColor(t.TextMuted)
+func Hint(key, label string) ui.Element {
+	return ui.Row().Style(s.Gap(SpaceXS)).Children(func() {
+		Keycap(key)
+		ui.Text(label).Style(s.FontSize(FontHint), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
@@ -96,46 +92,44 @@ const (
 
 // Tag is a small rounded label drawn from the live theme. Source and kind
 // labels use separate theme colors to make their roles easy to tell apart.
-func Tag(c *ui.Context, text string, tone TagTone) ui.Element {
-	t := c.Theme()
-	color := t.Accent
+func Tag(text string, tone TagTone) ui.Element {
+	color := s.Palette.Accent
 	if tone == TagKind {
-		color = t.Success
+		color = s.Palette.Success
 	}
-	tag := ui.Box(c).Shrink(0).Padding(2, 6).Radius(RadiusKeycap).Center()
-	tag.Background(color.Alpha(0.10)).BorderWidth(1).BorderColor(color.Alpha(0.25))
+	tag := ui.Box().Style(s.NoShrink(true), s.Padding(2, 6), s.Radius(RadiusKeycap), s.Align(s.Center), s.Justify(s.Center))
+	tag.Style(s.Background(color.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(color.Alpha(0.25)))
 	tag.Children(func() {
-		components.Text(c, text).FontSize(FontHint).TextColor(color).SingleLine()
+		ui.Text(text).Style(s.FontSize(FontHint), s.TextColor(color), s.NoWrap(true), s.MaxLines(1))
 	})
 	return tag
 }
 
 // StateBlock fills the space with an icon, a title and a hint.
-func StateBlock(c *ui.Context, icon func() *ui.SVG, title, hint string) ui.Element {
-	t := c.Theme()
-	return ui.Column(c).Fill().Center().Gap(SpaceS).Children(func() {
+func StateBlock(icon func() *ui.SVG, title, hint string) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(SpaceS)).Children(func() {
 		if icon != nil {
-			components.Icon(c, icon).Size(22, 22).TextColor(t.TextMuted)
+			ui.Icon(icon).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
 		}
-		components.Text(c, title).FontSize(FontBody).TextColor(t.Text)
-		components.Text(c, hint).FontSize(FontHint).TextColor(t.TextMuted)
+		ui.Text(title).Style(s.FontSize(FontBody), s.TextColor(s.Palette.Text))
+		ui.Text(hint).Style(s.FontSize(FontHint), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
 // ShadowCard lifts a surface a little off the window.
-func ShadowCard(c *ui.Context, e ui.Element) ui.Element {
-	return e.Shadow(0, 1, 3, 0, c.Theme().Text.Alpha(0.06))
+func ShadowCard(e ui.Element) ui.Element {
+	return e.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: s.Palette.Text.Alpha(0.06)}))
 }
 
 // ShadowOverlay lifts a floating panel above the content it covers.
-func ShadowOverlay(c *ui.Context, e ui.Element) ui.Element {
-	return e.Shadow(0, 2, 10, 0, c.Theme().Text.Alpha(0.12))
+func ShadowOverlay(e ui.Element) ui.Element {
+	return e.Style(s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 10, Spread: 0, Color: s.Palette.Text.Alpha(0.12)}))
 }
 
 // ShadowToolbar is the strongest lift, for the screenshot toolbar that sits on
 // top of an arbitrary desktop image.
-func ShadowToolbar(c *ui.Context, e ui.Element) ui.Element {
-	return e.Shadow(0, 6, 18, 0, c.Theme().Text.Alpha(0.18))
+func ShadowToolbar(e ui.Element) ui.Element {
+	return e.Style(s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: s.Palette.Text.Alpha(0.18)}))
 }
 
 // FadeIn shows w by bringing its opacity from 0 to 1 over 140 ms. Call it
@@ -157,31 +151,14 @@ func FadeIn(w *mygo.Window) {
 	}()
 }
 
-// ApplyVibrant applies the theme over a window material: the root turns
-// transparent and surfaces turn translucent, so Mica or Acrylic shows through.
-// Windows without a material keep the opaque theme.
-func ApplyVibrant(c *ui.Context) {
-	theme.Apply(c)
-	if !c.Vibrancy() {
-		return
-	}
-	th := *c.Theme()
-	th.Background = th.Background.Alpha(0.78)
-	th.Surface = th.Surface.Alpha(0.92)
-	th.SurfaceHover = th.SurfaceHover.Alpha(0.96)
-	th.SurfacePressed = th.SurfacePressed.Alpha(1)
-	c.SetTheme(&th)
-	c.Root().Background(th.Background)
-}
-
 // WindowHeader draws the title row of a frameless window: a draggable title
 // and a close button.
-func WindowHeader(c *ui.Context, title string, onClose func()) ui.Element {
-	header := ui.Row(c).FillWidth().Gap(SpaceM).Padding(0, 4, 0, 4).AlignItems(ui.Center)
+func WindowHeader(title string, onClose func()) ui.Element {
+	header := ui.Row().Style(s.Width(s.Fill), s.Gap(SpaceM), s.Padding(0, 4, 0, 4), s.Align(s.Center))
 	header.Children(func() {
-		components.Text(c, title).FontSize(FontCard).Bold()
-		ui.Spacer(c)
-		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(onClose)
+		ui.Text(title).Style(s.FontSize(FontCard), s.FontWeight(s.Bold))
+		ui.Spacer()
+		IconButton(icons.X(), "关闭", IconButtonCompact).OnClick(onClose)
 	})
 	return header.DragWindow()
 }

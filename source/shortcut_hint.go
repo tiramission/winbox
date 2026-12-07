@@ -7,9 +7,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/theme"
 
 	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/winapi"
@@ -39,20 +38,26 @@ func (hint *shortcutHint) show(key, action string) {
 		return
 	}
 	const initialWidth, height, padding, keyGap = 340, 64, 18, 4
-	keys := strings.Split(key, "+")
+	var keys []string
+	if key != "" {
+		keys = strings.Split(key, "+")
+	}
 	var window *mygo.Window
 	var measuredWidth int
 	window = mygo.NewWindow(mygo.WindowOptions{
 		Title: "WinBox 快捷键提示", Width: initialWidth, Height: height, Hidden: true,
 		Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, IgnoreMouseEvents: true,
-		Transparent: true, Vibrancy: mygo.VibrancyAcrylic, Content: ui.View(func(ctx *ui.Context) {
-			theme.Apply(ctx)
-			ctx.Root().Background(ui.Transparent)
-			palette := ctx.Theme()
-			textWidth, _ := ctx.MeasureText(0, ui.Span{Text: action, Size: design.FontBody, Weight: 700})
-			contentWidth := textWidth + 2*padding + 2*design.SpaceS + 1 + float32(keyGap*(len(keys)-1))
+		Transparent: true, Vibrancy: mygo.VibrancyAcrylic, Content: ui.View(func() {
+			ctx := ui.Current()
+			ctx.Root().Style(s.Background(s.Transparent))
+
+			textWidth := ui.ShapeText(action, s.Of(s.FontSize(design.FontBody), s.FontWeight(s.Bold)), 0).Width
+			contentWidth := textWidth + 2*padding
+			if len(keys) != 0 {
+				contentWidth += 2*design.SpaceS + 1 + float32(keyGap*(len(keys)-1))
+			}
 			for _, part := range keys {
-				keyWidth, _ := ctx.MeasureText(0, ui.Span{Text: part, Size: design.FontKeycap})
+				keyWidth := ui.ShapeText(part, s.FontSize(design.FontKeycap), 0).Width
 				contentWidth += max(float32(design.KeycapMinWidth), keyWidth+2*design.KeycapPadding+2)
 			}
 			width := min(480, int(math.Ceil(float64(contentWidth))))
@@ -66,19 +71,21 @@ func (hint *shortcutHint) show(key, action string) {
 					})
 				}
 			}
-			panel := ui.Row(ctx).Fill().Center().Gap(design.SpaceS).Padding(0, padding)
-			if !ctx.Vibrancy() {
-				panel.Radius(14).Background(palette.Background.Alpha(0.74)).Border(1, palette.Text.Alpha(0.12))
+			panel := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS), s.Padding(0, padding))
+			if !ctx.Vibrancy().Peek() {
+				panel.Style(s.Radius(14), s.Background(s.Palette.Background.Alpha(0.74)), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.12)))
 			}
 			panel.Children(func() {
-				ui.Row(ctx).Shrink(0).AlignItems(ui.Center).Gap(keyGap).Children(func() {
-					for _, part := range keys {
-						design.Keycap(ctx, part)
-					}
-				})
-				ui.Box(ctx).Width(1).Height(20).Shrink(0).Background(palette.Border)
-				components.Text(ctx, action).Shrink(1).MinWidth(0).FontSize(design.FontBody).
-					Bold().TextColor(palette.Text).SingleLine().Ellipsis("…")
+				if len(keys) != 0 {
+					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(keyGap)).Children(func() {
+						for _, part := range keys {
+							design.Keycap(part)
+						}
+					})
+					ui.Box().Style(s.Width(1), s.Height(20), s.NoShrink(true), s.Background(s.Palette.Border))
+				}
+				ui.Text(action).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(design.FontBody)).
+					Style(s.FontWeight(s.Bold)).Style(s.TextColor(s.Palette.Text), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
 			})
 		}),
 	})

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"golang.org/x/sys/windows"
@@ -65,7 +66,7 @@ func TestNativeCaptureGeometry(t *testing.T) {
 			checkErr = fmt.Errorf("capture bounds %v for monitor %v", pixels.Bounds(), r)
 			return
 		}
-		w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 260, Height: 200, Frameless: true, Content: ui.View(func(*ui.Context) {})})
+		w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 260, Height: 200, Frameless: true, Content: ui.View(func() {})})
 		defer w.Destroy()
 		hwnd := w.NativeHandle()
 		winapi.MakePixelWindow(hwnd)
@@ -107,7 +108,7 @@ func TestNativePinClickThrough(t *testing.T) {
 		}
 		bounds := image.Rect(100, 100, 340, 300).Add(screens[0].Min)
 		at = bounds.Min.Add(bounds.Size().Div(2))
-		content := ui.View(func(ctx *ui.Context) { ui.Box(ctx).Fill().Background(ui.RGB(60, 120, 180)) })
+		content := ui.View(func() { ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(60, 120, 180))) })
 		lower = mygo.NewWindow(mygo.WindowOptions{Hidden: true, Frameless: true, Content: content})
 		upper = mygo.NewWindow(mygo.WindowOptions{Hidden: true, Frameless: true, Content: content})
 		for _, window := range []*mygo.Window{lower, upper} {
@@ -142,6 +143,8 @@ func TestNativePinClickThrough(t *testing.T) {
 	}
 	waitHit(upper)
 	pin := &pinWindow{window: upper}
+	other := &pinWindow{window: lower}
+	capturer := &capture{pins: []*pinWindow{pin, other}}
 	mygo.RunOnMain(func() {
 		upper.SetOpacity(0.6)
 		pin.setClickThrough(true)
@@ -151,10 +154,13 @@ func TestNativePinClickThrough(t *testing.T) {
 	if upper.Opacity() != 0.42 {
 		t.Fatalf("click-through opacity = %v, want 0.42", upper.Opacity())
 	}
-	mygo.RunOnMain(func() { (&capture{pins: []*pinWindow{pin}}).showPins() })
+	mygo.RunOnMain(func() {
+		other.setClickThrough(true)
+		capturer.pinsMenu().Submenu[3].Submenu[0].Click(nil, nil)
+	})
 	waitHit(upper)
-	if upper.IgnoresMouseEvents() || upper.Opacity() != 0.6 {
-		t.Fatal("restored pin did not preserve opacity with mouse input enabled")
+	if upper.IgnoresMouseEvents() || upper.Opacity() != 0.6 || !lower.IgnoresMouseEvents() {
+		t.Fatal("restoring one pin did not preserve its opacity and the other pin's pass-through")
 	}
 }
 
@@ -175,7 +181,7 @@ func TestNativeCloseWindowHotkey(t *testing.T) {
 	mygo.RunOnMain(func() {
 		registerErr = app.registerCommandHotkey(config.CloseWindowHotkeyID, testKey)
 		if registerErr == nil {
-			window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox close hotkey test", Width: 320, Height: 220, Content: ui.View(func(*ui.Context) {})})
+			window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox close hotkey test", Width: 320, Height: 220, Content: ui.View(func() {})})
 			window.OnClosed(func() { close(closed) })
 			window.Focus()
 		}

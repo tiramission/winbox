@@ -122,10 +122,19 @@ func MakePixelWindow(hwnd uintptr) {
 }
 
 func DisableActivation(hwnd uintptr) {
+	SetWindowActivation(hwnd, false)
+}
+
+func SetWindowActivation(hwnd uintptr, enabled bool) {
 	const exStyle = ^uintptr(19)
 	const noActivate = 0x08000000
 	flags, _, _ := getWindowLong.Call(hwnd, exStyle)
-	setWindowLong.Call(hwnd, exStyle, flags|noActivate)
+	if enabled {
+		flags &^= noActivate
+	} else {
+		flags |= noActivate
+	}
+	setWindowLong.Call(hwnd, exStyle, flags)
 }
 
 type bitmapHeader struct {

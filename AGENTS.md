@@ -1,7 +1,7 @@
 # WinBox 项目约定
 
 - 开始功能开发前阅读 [PRD.md](PRD.md)。功能范围、交互流程和验收标准以 PRD 为准。
-- 使用纯 Go 和 MyGo 原生界面。主题和控件统一采用 Onevra，默认跟随 Windows 的浅色或深色外观。优先使用 Onevra 现有控件，窗口、布局和系统集成由 MyGo 及 Go 封装的 Windows API 负责。发布构建使用 `CGO_ENABLED=0` 和 `mygo_nowebview`。
+- 使用纯 Go 和 MyGo 原生界面。优先使用 MyGo 自带的控件和主题，默认跟随 Windows 的浅色或深色外观。应用内的共用样式集中在 `internal/design`，系统集成由 MyGo 及 Go 封装的 Windows API 负责。发布构建使用 `CGO_ENABLED=0` 和 `mygo_nowebview`。
 - 快速运行和截图贴图各自管理快捷键、窗口和状态。两者共用托盘、设置面板和应用生命周期。
 - 涉及全局热键、中文输入法、贴图置顶与焦点或混合 DPI 的改动，按 PRD 在 Windows 实机验证。跨屏截图覆盖不同缩放比例，以及副屏位于主屏左侧的布局。交付时注明尚未实测的场景。
 - 未经用户明确指定，不得擅自发版。发版包括创建或推送版本 tag、触发 Release 工作流，以及发布或编辑 GitHub Release。用户要求提交、推送代码或构建产物时，不代表授权发版。

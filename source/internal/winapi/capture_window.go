@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image"
 	"image/draw"
+	"path/filepath"
 	"runtime"
 	"unsafe"
 
@@ -42,6 +43,8 @@ type windowPick struct {
 type CaptureWindow struct {
 	Handle uintptr
 	Title  string
+	App    string
+	Bounds image.Rectangle
 }
 
 var collectCaptureWindows = windows.NewCallback(func(hwnd uintptr, results *[]CaptureWindow) uintptr {
@@ -56,8 +59,8 @@ var collectCaptureWindows = windows.NewCallback(func(hwnd uintptr, results *[]Ca
 	}
 	var title [512]uint16
 	length, _, _ := getWindowTitle.Call(hwnd, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
-	if length != 0 && !captureWindowBounds(hwnd).Empty() {
-		*results = append(*results, CaptureWindow{Handle: hwnd, Title: windows.UTF16ToString(title[:])})
+	if bounds := captureWindowBounds(hwnd); length != 0 && !bounds.Empty() {
+		*results = append(*results, CaptureWindow{Handle: hwnd, Title: windows.UTF16ToString(title[:]), Bounds: bounds})
 	}
 	return 1
 })
@@ -65,7 +68,33 @@ var collectCaptureWindows = windows.NewCallback(func(hwnd uintptr, results *[]Ca
 func CaptureWindows() []CaptureWindow {
 	var results []CaptureWindow
 	enumTopWindows.Call(collectCaptureWindows, uintptr(unsafe.Pointer(&results)))
+	apps := map[uint32]string{}
+	for i := range results {
+		item := &results[i]
+		var pid uint32
+		_, _ = windows.GetWindowThreadProcessId(windows.HWND(item.Handle), &pid)
+		if app, ok := apps[pid]; ok {
+			item.App = app
+			continue
+		}
+		item.App = captureProcessName(pid)
+		apps[pid] = item.App
+	}
 	return results
+}
+
+func captureProcessName(pid uint32) string {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(process)
+	var path [1024]uint16
+	length := uint32(len(path))
+	if err := windows.QueryFullProcessImageName(process, 0, &path[0], &length); err != nil || length == 0 {
+		return ""
+	}
+	return filepath.Base(windows.UTF16ToString(path[:length]))
 }
 
 func isCaptureWindow(hwnd uintptr) bool {

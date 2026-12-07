@@ -1,0 +1,109 @@
+package design
+
+import (
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+type ButtonVariant uint8
+
+const (
+	ButtonSecondary ButtonVariant = iota
+	ButtonPrimary
+	ButtonGhost
+	ButtonOutline
+)
+
+func Button(label string, variant ButtonVariant) ui.Element {
+	if variant == ButtonPrimary {
+		return ui.PrimaryButton(label)
+	}
+	button := ui.Button(label)
+	if variant == ButtonGhost {
+		button.Style(style.Background(style.Transparent), style.BorderWidth(0))
+	}
+	return button
+}
+
+type IconButtonSize uint8
+
+const (
+	IconButtonPlain IconButtonSize = iota
+	IconButtonCompact
+)
+
+func IconButton(icon *ui.SVG, label string, size IconButtonSize) ui.Element {
+	extent := 30
+	if size == IconButtonCompact {
+		extent = 24
+	}
+	return Button("", ButtonGhost).
+		Label(label).Tooltip(label).
+		Style(style.Width(extent), style.Height(extent), style.Padding(0)).
+		Children(func() { ui.Icon(icon).Style(style.Width(15), style.Height(15)) })
+}
+
+func Switch(on bool, label string, update func(bool)) ui.Element {
+	value := ui.NewSignal(on)
+	return ui.Switch(value, "").Label(label).OnChange(func() { update(value.Peek()) })
+}
+
+func Select[T comparable](value T, choices []T, label string, format func(T) string, update func(T)) {
+	names := make([]string, len(choices))
+	for i, choice := range choices {
+		names[i] = format(choice)
+	}
+	selected := ui.NewSignal(format(value))
+	ui.Select(selected, names).Label(label).OnChange(func() {
+		for i, name := range names {
+			if name == selected.Peek() {
+				update(choices[i])
+				return
+			}
+		}
+	})
+}
+
+func SidebarItem(label string, icon *ui.SVG, selected bool) ui.Element {
+	button := Button("", ButtonGhost).Label(label).
+		Style(style.Width(style.Fill), style.Justify(style.Start), style.Padding(7, 9), style.Gap(8))
+	if selected {
+		button.Style(style.Background(style.Palette.Accent.Alpha(.12)), style.TextColor(style.Palette.Accent))
+	}
+	return button.Children(func() {
+		ui.Icon(icon).Style(style.Width(16), style.Height(16))
+		ui.Text(label)
+	})
+}
+
+func Badge(label string, color style.Color) ui.Element {
+	return ui.Box().Style(style.AlignSelf(style.Center), style.NoShrink(true), style.Padding(2, 6),
+		style.Radius(RadiusKeycap), style.Background(color.Alpha(.10)), style.BorderWidth(1), style.BorderColor(color.Alpha(.25))).
+		Children(func() {
+			ui.Text(label).Style(style.TextColor(color), style.FontSize(FontHint), style.NoWrap(true))
+		})
+}
+
+func Toasts() {
+	ui.ToastViewportBase(func(viewport ui.Element) {
+		viewport.Style(style.Position(style.Absolute), style.Bottom(16), style.Right(16), style.Gap(8))
+	}, func(toast ui.ToastParts) {
+		tone := style.Palette.Accent
+		if toast.Type == "danger" {
+			tone = style.Palette.Danger
+		}
+		toast.Root.Style(style.MaxWidth(360), style.Padding(10, 14), style.Radius(RadiusCard),
+			style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(tone.Alpha(.4)))
+		ui.Text(toast.Title).Style(style.FontSize(FontBody))
+	})
+}
+
+func WindowBackground() style.Attr {
+	vibrancy := ui.Current().Vibrancy()
+	return style.Background(func() style.Color {
+		if vibrancy.Get() {
+			return style.Palette.Background.Alpha(.78)
+		}
+		return style.Palette.Background
+	})
+}

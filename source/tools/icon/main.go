@@ -9,8 +9,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-
-	"github.com/oneo-me/onevra/source/theme"
 )
 
 type canvas struct {
@@ -95,8 +93,7 @@ func render(size int) *image.RGBA {
 	const design = 1024.0
 	k := float64(size) / design
 	c := newCanvas(size, 8)
-	accent := theme.LightPalette().Accent
-	brand := color.RGBA{accent.R, accent.G, accent.B, 255}
+	brand := color.RGBA{R: 0xbd, G: 0x48, B: 0x1b, A: 255}
 	white := color.RGBA{255, 255, 255, 255}
 
 	c.fillRoundRect(32*k, 32*k, 992*k, 992*k, 224*k, brand)

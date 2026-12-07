@@ -74,12 +74,6 @@ type textEdit struct {
 	previewBounds image.Rectangle
 }
 
-// delayState is a running countdown capture.
-type delayState struct {
-	frame     int
-	remaining int
-}
-
 func (t annotateTool) label() string {
 	switch t {
 	case toolRect:

@@ -18,9 +18,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/theme"
 	"golang.org/x/sys/windows"
 
 	"github.com/tiramission/winbox/source/internal/config"
@@ -40,7 +39,6 @@ const appVersion = "0.9.2"
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
 	startup *mygo.MenuItem
-	pins    *mygo.MenuItem
 	check   *mygo.MenuItem
 }
 
@@ -59,7 +57,9 @@ type application struct {
 	tray             *mygo.Tray
 	trayMenu         trayItems
 	settings         *mygo.Window
-	settingsState    components.SettingsState
+	settingsState    settingsState
+	settingsRevision ui.Signal[uint64]
+	updateRevision   ui.Signal[uint64]
 	guide            *mygo.Window
 	toastMessage     string
 	toastKind        string
@@ -222,17 +222,14 @@ func (a *application) runAction(action string) {
 	}
 }
 
-func (a *application) start() error {
+func (a *application) newTrayMenu() *mygo.Menu {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		// 开机启动用普通项 + 右侧徽标表示勾选状态，而不是系统复选框——Windows
 		// 把复选标记画在标签左侧，与其他项的文字不对齐。
 		{ID: "startup", Label: "开机启动", BadgeAlign: mygo.BadgeAlignRight, Click: func(*mygo.MenuItem, *mygo.Window) { a.updateStartup(!a.preferences.Startup) }},
 		{Type: "separator"},
 		{ID: "settings", Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
-		{ID: "pins", Label: "贴图", Submenu: []*mygo.MenuItem{
-			{ID: "pins-show", Label: "显示全部", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.showPins() }},
-			{ID: "pins-close", Label: "关闭全部", Click: func(*mygo.MenuItem, *mygo.Window) { a.screen.closePins() }},
-		}},
+		a.screen.pinsMenu(),
 		{ID: "about", Label: "关于", Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.openCategory(categoryAbout)
 			a.showSettings()
@@ -241,16 +238,16 @@ func (a *application) start() error {
 		{ID: "check", Label: "检查更新", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkUpdates(true) }},
 		{ID: "quit", Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
-	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox", Icon: trayImage, ToolTip: a.trayTip(), Menu: menu})
+	a.trayMenu = trayItems{startup: menu.ItemByID("startup"), check: menu.ItemByID("check")}
+	return menu
+}
+
+func (a *application) start() error {
+	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox", Icon: trayImage, ToolTip: a.trayTip(), Menu: a.newTrayMenu()})
 	if err != nil {
 		return err
 	}
 	a.tray = tray
-	a.trayMenu = trayItems{
-		startup: menu.ItemByID("startup"),
-		pins:    menu.ItemByID("pins"),
-		check:   menu.ItemByID("check"),
-	}
 	tray.OnClick(a.showSettings)
 	for i, entry := range a.preferences.Features {
 		if !entry.Enabled {
@@ -276,7 +273,11 @@ func (a *application) start() error {
 	}
 	a.screen.magnifier = a.preferences.Magnifier
 	a.screen.disableSmartSelection = a.preferences.DisableSmartSelection
-	a.screen.changed = a.syncTray
+	a.screen.changed = func() {
+		a.tray.SetMenu(a.newTrayMenu())
+		a.syncTray()
+	}
+	a.screen.feedback = func(message string) { a.shortcutHint.show("", message) }
 	a.screen.annotateColor = a.preferences.AnnotateColor
 	a.screen.annotateStroke = a.preferences.AnnotateStroke
 	a.screen.pinKeepZoom = a.preferences.PinKeepZoom
@@ -309,7 +310,7 @@ func (a *application) startFileSearch() {
 	a.fileSearch.SetChanged(func() {
 		mygo.RunOnMain(func() {
 			if a.settings != nil {
-				a.settings.Invalidate()
+				a.refreshSettingsView()
 			}
 		})
 	})
@@ -394,7 +395,7 @@ func (a *application) register(i int, key string) error {
 	return mygo.GlobalShortcut.Register(key, func() {
 		if a.recording != 0 && a.settings != nil && a.settings.IsFocused() {
 			a.recordShortcut(key)
-			a.settings.Invalidate()
+			a.refreshSettingsView()
 			return
 		}
 		if i == 0 {
@@ -406,8 +407,12 @@ func (a *application) register(i int, key string) error {
 			a.shortcutHint.clear()
 			winapi.FlushDesktopComposition()
 		}
-		if a.screen.active != nil {
-			a.screen.closeSelection()
+		if s := a.screen.active; s != nil {
+			if s.delay != nil {
+				a.screen.cancelDelay(s)
+			} else if !s.dialogOpen {
+				a.screen.closeSelection()
+			}
 			return
 		}
 		if err := a.screen.begin(); err != nil {
@@ -431,7 +436,9 @@ func (a *application) executeCommandHotkey(id string) {
 				a.showShortcutHint(entry.Key, entry.Name)
 				return
 			case config.PinImageHotkeyID:
-				if a.screen.pinFromShortcut() {
+				if err := a.screen.pinFromShortcut(); err != nil {
+					a.shortcutHint.show(entry.Key, err.Error())
+				} else {
 					a.showShortcutHint(entry.Key, entry.Name)
 				}
 				return
@@ -466,18 +473,17 @@ func (a *application) commandError(name string, err error) {
 	mygo.RunOnMain(func() {
 		a.toastMessage, a.toastKind = fmt.Sprintf("无法执行「%s」：%v", name, err), "danger"
 		if a.settings != nil {
-			a.settings.Invalidate()
+			a.refreshSettingsView()
 		}
 	})
 }
 
 func (a *application) reportCaptureError(err error) {
 	var win *mygo.Window
-	win = mygo.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: ui.View(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Fill().Padding(design.SpaceL).Gap(design.SpaceM).Children(func() {
-			design.WindowHeader(c, "截图失败", func() { win.Close() })
-			components.Text(c, "无法捕获桌面。"+err.Error()).FontSize(design.FontHint).Wrap()
+	win = mygo.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: ui.View(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM)).Children(func() {
+			design.WindowHeader("截图失败", func() { win.Close() })
+			ui.Text("无法捕获桌面。"+err.Error()).Style(s.FontSize(design.FontHint), s.NoWrap(false))
 		})
 	})})
 	winapi.RoundWindow(win.NativeHandle())

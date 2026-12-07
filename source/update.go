@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
+	"github.com/tiramission/winbox/source/internal/icons"
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -88,7 +88,7 @@ func (a *application) checkUpdates(manual bool) {
 			}
 			a.syncTray()
 			if a.updateWindow != nil {
-				a.updateWindow.Invalidate()
+				a.updateRevision.Update(func(n uint64) uint64 { return n + 1 })
 			}
 		})
 	}()
@@ -116,7 +116,7 @@ func (a *application) installUpdate() {
 			mygo.RunOnMain(func() {
 				a.update.downloaded, a.update.size = downloaded, total
 				if a.updateWindow != nil {
-					a.updateWindow.Invalidate()
+					a.updateRevision.Update(func(n uint64) uint64 { return n + 1 })
 				}
 			})
 		})
@@ -132,7 +132,7 @@ func (a *application) installUpdate() {
 			}
 			a.syncTray()
 			if a.updateWindow != nil {
-				a.updateWindow.Invalidate()
+				a.updateRevision.Update(func(n uint64) uint64 { return n + 1 })
 			}
 		})
 	}()
@@ -173,135 +173,132 @@ func (a *application) showUpdateWindow() {
 	}
 	a.updateWindow.Show()
 	a.updateWindow.Focus()
-	a.updateWindow.Invalidate()
+	a.updateRevision.Update(func(n uint64) uint64 { return n + 1 })
 }
 
-func (a *application) updateView(c *ui.Context) {
-	design.ApplyVibrant(c)
-	c.OnShortcut(0, ui.KeyEscape, a.closeUpdateWindow)
-	root := ui.Column(c).Fill().Padding(design.SpaceL).Gap(design.SpaceM)
-	root.Children(func() {
-		a.updateHeader(c)
-		ui.Column(c).FillWidth().Grow(1).Shrink(1).MinHeight(0).Children(func() {
-			switch a.update.phase {
-			case updateChecking:
-				a.updateCheckingState(c)
-			case updateLatest:
-				a.updateState(c, lucide.Check, "已是最新版本", "当前版本 "+appVersion+checkedSuffix(a.update.checkedAt))
-			case updateFailed:
-				a.updateState(c, lucide.TriangleAlert, "检查更新失败", a.update.problem)
-			case updateAvailable:
-				a.updateDetails(c)
-			case updateDownloading:
-				a.updateProgress(c)
-			case updateReady:
-				a.updateReadyView(c)
-			default:
-				a.updateState(c, lucide.RefreshCw, "准备检查更新", "当前版本 "+appVersion)
-			}
-		})
-		ui.Row(c).FillWidth().Shrink(0).Gap(design.SpaceS).Children(func() {
-			ui.Spacer(c)
-			switch a.update.phase {
-			case updateAvailable:
-				components.Button(c, "跳过此版本", components.ButtonGhost).OnClick(a.skipUpdate)
-				components.Button(c, "稍后", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
-				components.Button(c, "立即更新", components.ButtonPrimary).OnClick(a.installUpdate)
-			case updateDownloading:
-				components.Button(c, "取消", components.ButtonSecondary).OnClick(func() {
-					if a.updateCancel != nil {
-						a.updateCancel()
-					}
-				})
-			case updateReady:
-				components.Button(c, "稍后", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
-				components.Button(c, "立即重启", components.ButtonPrimary).OnClick(func() { mygo.App.Relaunch() })
-			case updateFailed:
-				components.Button(c, "关闭", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
-				components.Button(c, "重试", components.ButtonPrimary).OnClick(func() { a.checkUpdates(true) })
-			default:
-				components.Button(c, "关闭", components.ButtonSecondary).OnClick(a.closeUpdateWindow)
-			}
+func (a *application) updateView() {
+	ui.Shortcut(0, ui.KeyEscape, a.closeUpdateWindow)
+	ui.DynamicOn(a.updateRevision.Get, func(_ uint64) {
+		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM), design.WindowBackground())
+		root.Children(func() {
+			a.updateHeader()
+			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
+				switch a.update.phase {
+				case updateChecking:
+					a.updateCheckingState()
+				case updateLatest:
+					a.updateState(icons.Check, "已是最新版本", "当前版本 "+appVersion+checkedSuffix(a.update.checkedAt))
+				case updateFailed:
+					a.updateState(icons.TriangleAlert, "检查更新失败", a.update.problem)
+				case updateAvailable:
+					a.updateDetails()
+				case updateDownloading:
+					a.updateProgress()
+				case updateReady:
+					a.updateReadyView()
+				default:
+					a.updateState(icons.RefreshCw, "准备检查更新", "当前版本 "+appVersion)
+				}
+			})
+			ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(design.SpaceS)).Children(func() {
+				ui.Spacer()
+				switch a.update.phase {
+				case updateAvailable:
+					design.Button("跳过此版本", design.ButtonGhost).OnClick(a.skipUpdate)
+					design.Button("稍后", design.ButtonSecondary).OnClick(a.closeUpdateWindow)
+					design.Button("立即更新", design.ButtonPrimary).OnClick(a.installUpdate)
+				case updateDownloading:
+					design.Button("取消", design.ButtonSecondary).OnClick(func() {
+						if a.updateCancel != nil {
+							a.updateCancel()
+						}
+					})
+				case updateReady:
+					design.Button("稍后", design.ButtonSecondary).OnClick(a.closeUpdateWindow)
+					design.Button("立即重启", design.ButtonPrimary).OnClick(func() { mygo.App.Relaunch() })
+				case updateFailed:
+					design.Button("关闭", design.ButtonSecondary).OnClick(a.closeUpdateWindow)
+					design.Button("重试", design.ButtonPrimary).OnClick(func() { a.checkUpdates(true) })
+				default:
+					design.Button("关闭", design.ButtonSecondary).OnClick(a.closeUpdateWindow)
+				}
+			})
 		})
 	})
 }
 
 // updateCheckingState renders the checking phase with an indeterminate ring,
 // so the wait visibly spins instead of sitting on a static icon.
-func (a *application) updateCheckingState(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
-		components.ProgressRing(c, -1)
-		components.Text(c, "正在检查更新…").FontSize(design.FontBody).TextColor(t.Text)
-		components.Text(c, "当前版本 "+appVersion).FontSize(design.FontHint).TextColor(t.TextMuted)
+func (a *application) updateCheckingState() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
+		ui.Spinner()
+		ui.Text("正在检查更新…").Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text))
+		ui.Text("当前版本 "+appVersion).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
 // updateState centers the short status states in the same content area used by
 // release notes and download progress. Long error details wrap within the
 // dialog instead of forcing the window to grow.
-func (a *application) updateState(c *ui.Context, icon func() *ui.SVG, title, hint string) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
-		components.Icon(c, icon).Size(22, 22).TextColor(t.TextMuted)
-		components.Text(c, title).FontSize(design.FontBody).TextColor(t.Text)
-		components.Text(c, hint).FontSize(design.FontHint).TextColor(t.TextMuted).Wrap()
+func (a *application) updateState(icon func() *ui.SVG, title, hint string) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
+		ui.Icon(icon).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+		ui.Text(title).Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text))
+		ui.Text(hint).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
 	})
 }
 
 // updateHeader draws the product icon, the title and the version badge, so the
 // window reads as part of WinBox rather than a bare dialog.
-func (a *application) updateHeader(c *ui.Context) {
-	header := ui.Row(c).FillWidth().Gap(design.SpaceS).AlignItems(ui.Center).Padding(0, 4, 0, 4)
+func (a *application) updateHeader() {
+	header := ui.Row().Style(s.Width(s.Fill), s.Gap(design.SpaceS), s.Align(s.Center), s.Padding(0, 4, 0, 4))
 	header.Children(func() {
 		if icon := appIconBitmap(); icon != nil {
-			components.Image(c, icon).Size(24, 24).Radius(6)
+			ui.Image(icon).Style(s.Width(24), s.Height(24), s.Radius(6))
 		}
-		components.Text(c, "WinBox 更新").FontSize(design.FontCard).Bold()
+		ui.Text("WinBox 更新").Style(s.FontSize(design.FontCard), s.FontWeight(s.Bold))
 		if v := a.update.version; v != "" && a.update.phase != updateLatest && a.update.phase != updateFailed {
-			components.Badge(c, "v"+v, components.BadgeOptions{Tone: components.BadgeAccent})
+			design.Badge("v"+v, s.Palette.Accent)
 		}
-		ui.Spacer(c)
-		components.IconButton(c, lucide.X(), "关闭", components.IconButtonCompact).OnClick(a.closeUpdateWindow)
+		ui.Spacer()
+		design.IconButton(icons.X(), "关闭", design.IconButtonCompact).OnClick(a.closeUpdateWindow)
 	})
 	header.DragWindow()
 }
 
-func (a *application) updateDetails(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().FillHeight().Gap(design.SpaceS).Children(func() {
-		ui.Row(c).Gap(design.SpaceS).AlignItems(ui.Center).Children(func() {
-			components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontBody).Bold()
-			components.Text(c, "当前 "+appVersion).FontSize(design.FontHint).TextColor(t.TextMuted)
+func (a *application) updateDetails() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(design.SpaceS)).Children(func() {
+		ui.Row().Style(s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
+			ui.Text("新版本 v"+a.update.version).Style(s.FontSize(design.FontBody), s.FontWeight(s.Bold))
+			ui.Text("当前 "+appVersion).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 		})
-		components.Text(c, "发行说明").FontSize(design.FontHint).TextColor(t.TextMuted)
-		components.ScrollView(c, components.ScrollViewOptions{}).Grow(1).Shrink(1).MinHeight(0).Children(func() {
-			markdown.View(c, a.update.notes, nil)
+		ui.Text("发行说明").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+		ui.ScrollView().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
+			markdown.View(a.update.notes, nil)
 		})
 	})
 }
 
-func (a *application) updateProgress(c *ui.Context) {
-	t := c.Theme()
+func (a *application) updateProgress() {
 	value := 0.0
 	if a.update.size > 0 {
 		value = float64(a.update.downloaded) / float64(a.update.size)
 	}
-	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
-		components.Icon(c, lucide.Download()).Size(22, 22).TextColor(t.TextMuted)
-		components.Text(c, "正在下载 v"+a.update.version).FontSize(design.FontBody).TextColor(t.Text)
-		components.Text(c, formatBytes(a.update.downloaded)+" / "+formatBytes(a.update.size)).FontSize(design.FontHint).TextColor(t.TextMuted)
-		components.Progress(c, value).FillWidth()
-		components.Text(c, "下载完成后可以立即重启升级").FontSize(design.FontHint).TextColor(t.TextMuted)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
+		ui.Icon(icons.Download()).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+		ui.Text("正在下载 v"+a.update.version).Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text))
+		ui.Text(formatBytes(a.update.downloaded)+" / "+formatBytes(a.update.size)).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+		ui.ProgressBar(value).Style(s.Width(s.Fill))
+		ui.Text("下载完成后可以立即重启升级").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
-func (a *application) updateReadyView(c *ui.Context) {
-	ui.Column(c).FillWidth().FillHeight().Center().Gap(design.SpaceS).Children(func() {
-		components.Icon(c, lucide.Check()).Size(22, 22).TextColor(c.Theme().TextMuted)
-		components.Text(c, "更新已下载").FontSize(design.FontBody).TextColor(c.Theme().Text)
-		components.Text(c, "重启 WinBox 后完成升级").FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
-		components.Text(c, "新版本 v"+a.update.version).FontSize(design.FontHint).TextColor(c.Theme().TextMuted)
+func (a *application) updateReadyView() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
+		ui.Icon(icons.Check()).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+		ui.Text("更新已下载").Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text))
+		ui.Text("重启 WinBox 后完成升级").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+		ui.Text("新版本 v"+a.update.version).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 	})
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"github.com/tiramission/winbox/source/internal/design"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,7 +15,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 
 	"github.com/tiramission/winbox/source/internal/apps"
 	"golang.org/x/sys/windows"
@@ -100,7 +100,6 @@ func TestSearchDefaultsAndNormalization(t *testing.T) {
 func TestLauncherFiltersBySearchOptions(t *testing.T) {
 	prefs := config.Preferences{Search: config.SearchOptions{StartMenu: true, UWP: true, URL: false, Path: false, History: true, Limit: 5}}
 	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}}}
-	l.list.Selected = &l.selected
 	l.query = "https://example.com"
 	l.filter()
 	if len(l.results) != 0 {
@@ -122,7 +121,6 @@ func TestLauncherLimitCountsDirectTarget(t *testing.T) {
 	prefs := config.Preferences{Search: config.SearchOptions{StartMenu: true, URL: true, Limit: 2}}
 	entries := []target{{Name: "笔记 1", Path: "a"}, {Name: "笔记 2", Path: "b"}, {Name: "笔记 3", Path: "c"}}
 	l := launcher{preferences: &prefs, entries: entries}
-	l.list.Selected = &l.selected
 	l.query = "笔记"
 	l.filter()
 	if len(l.results) != 2 {
@@ -177,8 +175,7 @@ func TestStartAppCacheFallsBackToStaleList(t *testing.T) {
 
 func TestLauncherKeyboardAndComposition(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch}
-	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}, {Name: "笔记编辑器", Path: "b", Kind: kindApp}}, focus: true}
-	l.list.Selected = &l.selected
+	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}, {Name: "笔记编辑器", Path: "b", Kind: kindApp}}}
 	tt := ui.NewTester(l.view, 580, 354)
 	tt.Type("笔记")
 	if len(l.results) != 2 {
@@ -200,8 +197,7 @@ func TestLauncherKeyboardAndComposition(t *testing.T) {
 
 func TestLauncherEscClearsThenCloses(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch}
-	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}}, focus: true}
-	l.list.Selected = &l.selected
+	l := launcher{preferences: &prefs, entries: []target{{Name: "笔记", Path: "a", Kind: kindApp}}}
 	tt := ui.NewTester(l.view, 580, 354)
 	tt.Type("笔记")
 	if l.query != "笔记" {
@@ -219,7 +215,6 @@ func TestLauncherEscClearsThenCloses(t *testing.T) {
 func TestLauncherShowsClosedSourcesState(t *testing.T) {
 	prefs := config.Preferences{Search: config.SearchOptions{Limit: 8}}
 	l := launcher{preferences: &prefs}
-	l.list.Selected = &l.selected
 	tt := ui.NewTester(l.view, 580, 354)
 	if !tt.HasText("所有搜索源已关闭") {
 		t.Fatal("empty state did not mention the closed sources")
@@ -272,13 +267,14 @@ func TestTraySubtitleCopiesFullPath(t *testing.T) {
 	app := application{}
 	app.settingsState.Category = categoryTray
 	app.trayState = trayEntryState{loaded: true, entries: []winapi.TrayIconEntry{{Key: "sample", Path: path}}}
+	app.trayState.query.Set("sample")
 	tester := ui.NewTester(app.settingsView, 680, 540)
 	tester.Frame()
 	bounds, found := tester.Find(path)
 	if !found {
 		t.Fatal("tray subtitle not found")
 	}
-	tester.ClickAt(bounds.X+8, bounds.Y+6)
+	tester.ClickAt(ui.Point{X: bounds.X + 8, Y: bounds.Y + 6})
 	tester.Key(ui.Ctrl, ui.KeyA)
 	tester.Key(ui.Ctrl, ui.KeyC)
 	if got := tester.Clipboard(); got != path {
@@ -291,12 +287,12 @@ func TestFilteredTrayCleanupRequiresConfirmation(t *testing.T) {
 	app.settingsState.Category = categoryTray
 	app.trayState = trayEntryState{
 		loaded: true,
-		query:  "sample",
 		entries: []winapi.TrayIconEntry{
 			{Key: "matching", Path: "sample.exe"},
 			{Key: "different", Path: "other.exe"},
 		},
 	}
+	app.trayState.query.Set("sample")
 	tester := ui.NewTester(app.settingsView, 680, 540)
 	tester.Frame()
 	if err := tester.Click("清理已过滤项"); err != nil {
@@ -311,7 +307,7 @@ func TestFilteredTrayCleanupRequiresConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if app.trayState.confirmFiltered || app.trayState.cleaning || len(app.trayState.pendingFiltered) != 0 {
+	if app.trayState.confirmFiltered.Peek() || app.trayState.cleaning || len(app.trayState.pendingFiltered) != 0 {
 		t.Fatal("cancel did not discard the pending cleanup")
 	}
 }
@@ -363,7 +359,7 @@ func TestSettingsContentFitsWindow(t *testing.T) {
 	for _, category := range []string{categoryGeneral, categoryLauncher, categoryFiles, categoryCapture, categoryAbout} {
 		a.settingsState.Category = category
 		for _, height := range []int{660, 540} {
-			tt := ui.NewTester(a.settingsView, 780, height)
+			tt := ui.NewTester(a.settingsView, 780, float32(height))
 			tt.Frame()
 			found := false
 			for _, info := range tt.AccessAll() {
@@ -392,7 +388,7 @@ func TestSettingsSearchReturnsToCategory(t *testing.T) {
 	}
 	a := application{preferences: p}
 	a.settingsState.Category = categoryLauncher
-	a.settingsState.Query = "快捷键"
+	a.settingsState.Query.Set("快捷键")
 	tt := ui.NewTester(a.settingsView, 780, 660)
 	tt.Frame()
 	if !tt.HasText("搜索结果") || !tt.HasText("截图贴图") {
@@ -402,8 +398,8 @@ func TestSettingsSearchReturnsToCategory(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.settingsState.Query != "" || a.settingsState.Category != categoryCapture {
-		t.Fatalf("picking a category left query %q on %q", a.settingsState.Query, a.settingsState.Category)
+	if a.settingsState.Query.Peek() != "" || a.settingsState.Category != categoryCapture {
+		t.Fatalf("picking a category left query %q on %q", a.settingsState.Query.Peek(), a.settingsState.Category)
 	}
 	if !tt.HasText("放大镜") {
 		t.Fatal("the chosen category's page is missing")
@@ -439,12 +435,8 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 
 func TestSettingSwitchCommitsPointerAndKeyboard(t *testing.T) {
 	on, updates := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		value := on
-		row := components.Switch(c, &value, "开机启动")
-		if value != on {
-			row.SetChanged().OnChange(func() { on = value; updates++ })
-		}
+	tt := ui.NewTester(func() {
+		design.Switch(on, "开机启动", func(value bool) { on = value; updates++ })
 	}, 350, 120)
 	if err := tt.Click("开机启动"); err != nil {
 		t.Fatal(err)
@@ -486,6 +478,43 @@ func TestToolbarBoundsUseTargetMonitorDPI(t *testing.T) {
 	want := image.Rect(-1920, 848, -1266, 950)
 	if got != want {
 		t.Fatalf("toolbar bounds = %v, want %v", got, want)
+	}
+}
+
+func TestAnnotationHintStaysUnderStationaryPointerAfterClick(t *testing.T) {
+	c := &capture{}
+	s := &selection{}
+	tester := ui.NewTester(func() { c.toolbarView(s) }, toolbarWidth, toolbarHeight)
+	button, ok := tester.Find("矩形 (R)")
+	if !ok {
+		t.Fatal("no rectangle tool in the toolbar")
+	}
+	at := ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2}
+	tester.MoveTo(at)
+	// A second match with the same text is the hint below the toolbar.
+	type hintPosition struct {
+		id uint64
+		x  float64
+		y  float64
+	}
+	hint := func() hintPosition {
+		t.Helper()
+		for _, element := range tester.Access().Nodes {
+			if element.Label == "矩形 (R)" && element.Bounds.Y > float64(button.Y+button.H) {
+				return hintPosition{element.ID, element.Bounds.X, element.Bounds.Y}
+			}
+		}
+		t.Fatal("no rectangle tooltip below the toolbar")
+		return hintPosition{}
+	}
+	before := hint()
+	tester.ClickAt(at)
+	if s.tool != toolRect || hint() != before {
+		t.Fatal("selecting rectangle changed the hover hint location")
+	}
+	tester.ClickAt(at)
+	if s.tool != toolNone || hint() != before {
+		t.Fatal("deselecting rectangle changed the hover hint location")
 	}
 }
 
@@ -617,7 +646,7 @@ func TestUpdatePhasesRender(t *testing.T) {
 	for _, phase := range []updatePhase{updateIdle, updateChecking, updateLatest, updateAvailable, updateDownloading, updateReady, updateFailed} {
 		a := application{update: updateState{phase: phase, version: "9.9.9", notes: "- 修复问题", problem: "网络错误"}}
 		width, height := updateWindowSize(phase)
-		tt := ui.NewTester(a.updateView, width, height)
+		tt := ui.NewTester(a.updateView, float32(width), float32(height))
 		tt.SetDark(false)
 		tt.Frame()
 		tt.SetDark(true)
@@ -704,7 +733,6 @@ func TestLauncherAppendsFileResultsOnlyForTheCurrentQuery(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
 	file := target{Name: "report.txt", Path: `C:\reports\report.txt`, Kind: kindFile, Source: sourceEverything}
 	l := launcher{preferences: &prefs, entries: []target{{Name: "报告", Path: "app"}}, query: "报告", files: []target{file}, fileQuery: "报告"}
-	l.list.Selected = &l.selected
 	l.applyFilter()
 	if len(l.results) != 2 || l.results[1].Source != sourceEverything {
 		t.Fatalf("file results were not appended: %v", l.results)
@@ -724,8 +752,7 @@ func TestLauncherAppendsFileResultsOnlyForTheCurrentQuery(t *testing.T) {
 
 func TestLauncherShiftEnterRevealsInsteadOfOpening(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
-	l := launcher{preferences: &prefs, query: "report", lastQuery: "report", focus: true}
-	l.list.Selected = &l.selected
+	l := launcher{preferences: &prefs, query: "report"}
 	l.results = []target{{Name: "report.txt", Path: `C:\reports\report.txt`, Kind: kindFile, Source: sourceEverything}}
 
 	originalOpen, originalReveal := openLauncherTarget, revealLauncherTarget
@@ -775,8 +802,7 @@ func TestEverythingHostArgs(t *testing.T) {
 
 func TestLauncherPlainEnterStillOpens(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
-	l := launcher{preferences: &prefs, query: "report", lastQuery: "report", focus: true}
-	l.list.Selected = &l.selected
+	l := launcher{preferences: &prefs, query: "report"}
 	l.results = []target{{Name: "report.txt", Path: `C:\reports\report.txt`, Kind: kindFile, Source: sourceEverything}}
 
 	originalOpen, originalReveal := openLauncherTarget, revealLauncherTarget
@@ -794,8 +820,7 @@ func TestLauncherPlainEnterStillOpens(t *testing.T) {
 
 func TestLauncherCtrlEnterCopiesThePath(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
-	l := launcher{preferences: &prefs, query: "report", lastQuery: "report", focus: true}
-	l.list.Selected = &l.selected
+	l := launcher{preferences: &prefs, query: "report"}
 	l.results = []target{{Name: "report.txt", Path: `C:\reports\report.txt`, Kind: kindFile, Source: sourceEverything}}
 
 	originalCopy := copyLauncherText
@@ -891,7 +916,6 @@ func TestEverythingCommandIsListedFirst(t *testing.T) {
 		entries:     []target{{Name: "Everything Viewer", Path: "app", Kind: kindApp}},
 		query:       "everything",
 	}
-	l.list.Selected = &l.selected
 	l.applyFilter()
 	if len(l.results) == 0 || l.results[0].Kind != kindAction {
 		t.Fatalf("command row is not first: %v", l.results)
@@ -900,8 +924,7 @@ func TestEverythingCommandIsListedFirst(t *testing.T) {
 
 func TestActionRowDoesNotOpenAPath(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.EverythingOptions{Enabled: true, Limit: 5}}
-	l := launcher{preferences: &prefs, query: "everything", lastQuery: "everything", focus: true}
-	l.list.Selected = &l.selected
+	l := launcher{preferences: &prefs, query: "everything"}
 	l.results = []target{{Name: "启动 Everything", Path: "winbox:everything", Kind: kindAction, Source: sourceCommand}}
 
 	originalOpen := openLauncherTarget
@@ -979,8 +1002,7 @@ func TestWinboxCommandOpensSettings(t *testing.T) {
 	}
 
 	// Enter on the row opens settings instead of launching a path.
-	l = launcher{preferences: &prefs, query: "winbox", lastQuery: "winbox", focus: true}
-	l.list.Selected = &l.selected
+	l = launcher{preferences: &prefs, query: "winbox"}
 	l.results = []target{{Name: "打开 WinBox 设置", Path: commandOpenSettings, Kind: kindAction, Source: sourceCommand}}
 	opened := 0
 	l.onSettings = func() { opened++ }
@@ -996,7 +1018,7 @@ func TestWinboxCommandOpensSettings(t *testing.T) {
 
 func TestLauncherFooterHasNoSettingsButton(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
-	l := launcher{preferences: &prefs, focus: true}
+	l := launcher{preferences: &prefs}
 	tt := ui.NewTester(l.view, 580, 354)
 	if err := tt.Click("打开 WinBox 设置"); err == nil {
 		t.Fatal("the footer still shows a settings button")
@@ -1007,13 +1029,12 @@ func TestLauncherFooterHintsAreUnique(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.EverythingOptions{Enabled: true, Limit: 5}}
 	l := launcher{
 		preferences: &prefs,
-		query:       "备份", lastQuery: "备份", focus: true,
-		files:     []target{{Name: "22H2磁盘备份", Path: `D:\资源\备份\22H2磁盘备份`, Kind: kindFolder, Source: sourceEverything}},
-		results:   []target{{Name: "22H2磁盘备份", Path: `D:\资源\备份\22H2磁盘备份`, Kind: kindFolder, Source: sourceEverything}},
-		fileQuery: "备份",
+		query:       "备份",
+		files:       []target{{Name: "22H2磁盘备份", Path: `D:\资源\备份\22H2磁盘备份`, Kind: kindFolder, Source: sourceEverything}},
+		results:     []target{{Name: "22H2磁盘备份", Path: `D:\资源\备份\22H2磁盘备份`, Kind: kindFolder, Source: sourceEverything}},
+		fileQuery:   "备份",
 	}
 
-	l.list.Selected = &l.selected
 	count := func(tt *ui.Tester, text string) int {
 		n := 0
 		for _, info := range tt.AccessAll() {
@@ -1040,7 +1061,7 @@ func TestOutsideClickPreservesAnnotationTool(t *testing.T) {
 	editor := &textEdit{}
 	session := &selection{region: image.Rect(10, 10, 50, 50), tool: toolText, text: editor}
 	capture := &capture{active: session}
-	capture.annotatePointer(session, image.Pt(8, 8), ui.InputEvent{Kind: ui.InputPointerDown})
+	capture.annotatePointer(session, image.Pt(8, 8), captureInput{Kind: capturePress})
 	if session.tool != toolText || session.text != editor {
 		t.Fatal("outside click changed the active annotation")
 	}
@@ -1110,7 +1131,7 @@ func TestFlattenAppliesAnnotations(t *testing.T) {
 			pix.Set(x, y, color.RGBA{R: 30, G: 30, B: 30, A: 255})
 		}
 	}
-	frames := []screenFrame{{index: 0, bounds: image.Rect(0, 0, 40, 40), pixels: pix}}
+	frames := []screenFrame{{bounds: image.Rect(0, 0, 40, 40), pixels: pix}}
 	plain := flatten(image.Rect(0, 0, 40, 40), frames, nil)
 
 	red := color.RGBA{R: 255, G: 0, B: 0, A: 255}
@@ -1217,12 +1238,57 @@ func TestSelectionStaysInsideDesktop(t *testing.T) {
 }
 
 func TestStaleCaptureCountdownCannotAdvanceReplacement(t *testing.T) {
-	replacement := &delayState{remaining: 1}
+	replacement := &delayState{}
+	replacement.remaining.Set(1)
 	s := &selection{delay: replacement}
 	c := &capture{active: s}
-	c.tickDelay(s, &delayState{remaining: 1})
-	if s.delay != replacement || replacement.remaining != 1 {
+	c.tickDelay(s, &delayState{}, time.Time{})
+	if s.delay != replacement || replacement.remaining.Peek() != 1 {
 		t.Fatal("cancelled countdown advanced its replacement")
+	}
+}
+
+func TestDelayedWindowCaptureRelocatesAnnotationsWithWindow(t *testing.T) {
+	region := image.Rect(20, 30, 80, 90)
+	text := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	text.SetRGBA(0, 0, color.RGBA{R: 255, A: 255})
+	s := &selection{
+		region: region, windowPixels: image.NewRGBA(region),
+		annotations: []annotation{{flat: text, flatOrigin: image.Pt(30, 37)}},
+		redo:        []annotation{{tool: toolPen, points: []image.Point{image.Pt(41, 49)}}},
+	}
+	offset := image.Pt(-12, 103)
+	captured := image.NewRGBA(region.Add(offset))
+	captured.SetRGBA(30+offset.X, 37+offset.Y, color.RGBA{A: 255})
+	s.replaceWindowImage(captured)
+	if s.region != region.Add(offset) || s.redo[0].points[0] != image.Pt(41, 49).Add(offset) {
+		t.Fatal("window recapture lost its bounds or undo history")
+	}
+	if got := s.outputImage().RGBAAt(10, 7); got != (color.RGBA{R: 255, A: 255}) {
+		t.Fatalf("annotation changed its position in the window: %v", got)
+	}
+}
+
+func TestSaveCapturePNGPreservesTransparency(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "capture.png")
+	pixels := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	pixels.SetRGBA(1, 1, color.RGBA{R: 255, A: 255})
+	if err := writeCapturePNG(path, pixels); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	got, err := png.Decode(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, corner := got.At(0, 0).RGBA()
+	red, _, _, solid := got.At(1, 1).RGBA()
+	if corner != 0 || red != 65535 || solid != 65535 {
+		t.Fatal("saved PNG changed the opaque or transparent pixels")
 	}
 }
 
@@ -1232,17 +1298,17 @@ func TestAnnotationTextEditorCommitsAndCancels(t *testing.T) {
 	}
 	s := &selection{tool: toolPen, region: image.Rect(0, 0, 300, 300)}
 	c := &capture{}
-	c.annotatePointer(s, image.Pt(15, 15), ui.InputEvent{Kind: ui.InputPointerDown})
+	c.annotatePointer(s, image.Pt(15, 15), captureInput{Kind: capturePress})
 	c.pickTool(s, toolText)
-	c.annotatePointer(s, image.Pt(20, 20), ui.InputEvent{Kind: ui.InputPointerDown})
-	c.annotatePointer(s, image.Pt(21, 21), ui.InputEvent{Kind: ui.InputPointerMove})
-	c.annotatePointer(s, image.Pt(21, 21), ui.InputEvent{Kind: ui.InputPointerUp})
+	c.annotatePointer(s, image.Pt(20, 20), captureInput{Kind: capturePress})
+	c.annotatePointer(s, image.Pt(21, 21), captureInput{Kind: captureMove})
+	c.annotatePointer(s, image.Pt(21, 21), captureInput{Kind: captureRelease})
 	if s.text == nil || s.draftFlat != nil || len(s.draftPoints) != 0 {
 		t.Fatal("switching from an interrupted pen stroke to text left a drawing draft")
 	}
-	tt := ui.NewTester(func(ctx *ui.Context) {
+	tt := ui.NewTester(func() {
 		if s.text != nil {
-			c.annotateEditorRow(ctx, s)
+			c.annotateEditorRow(s)
 		}
 	}, 436, 72)
 	tt.Frame()
@@ -1264,7 +1330,7 @@ func TestAnnotationTextEditorCommitsAndCancels(t *testing.T) {
 	if s.text != nil || len(s.annotations) != 1 || s.annotations[0].flat.Bounds().Dx() < 80 {
 		t.Fatal("Enter did not commit the full text")
 	}
-	c.annotatePointer(s, image.Pt(10, 10), ui.InputEvent{Kind: ui.InputPointerDown})
+	c.annotatePointer(s, image.Pt(10, 10), captureInput{Kind: capturePress})
 	tt.Frame()
 	tt.Type("取消")
 	tt.Key(0, ui.KeyEscape)
