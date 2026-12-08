@@ -34,7 +34,7 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.10.1"
+const appVersion = "0.10.2"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
@@ -411,7 +411,7 @@ func (a *application) register(i int, key string) error {
 			if s.delay != nil {
 				a.screen.cancelDelay(s)
 			} else if !s.dialogOpen {
-				a.screen.closeSelection()
+				a.screen.finishCapture(s)
 			}
 			return
 		}

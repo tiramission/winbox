@@ -51,7 +51,7 @@ func (a *application) guideView(close func()) {
 			design.Card("几个好用的键", "", func() {
 				a.guideKey("↑↓", "在结果之间移动")
 				a.guideKey("Enter", "打开选中的结果")
-				a.guideKey("Esc", "取消框选；搜索时先清空再收起")
+				a.guideKey("Esc", "截图时复制选区并退出；搜索时先清空再收起")
 				a.guideKey("F2", "截图后直接贴图")
 				a.guideKey("Ctrl+C", "截图后复制到剪贴板")
 			})

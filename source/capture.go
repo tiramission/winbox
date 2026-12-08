@@ -224,7 +224,7 @@ func (c *capture) closeSelection() {
 func (c *capture) overlay(s *selection, f *screenFrame) {
 	ui.Current().Root().Style(style.Background(style.Transparent))
 
-	ui.Shortcut(0, ui.KeyEscape, c.closeSelection)
+	ui.Shortcut(0, ui.KeyEscape, func() { c.escapeCapture(s) })
 	ui.Box().Ref(&f.canvas).Style(style.Width(style.Fill), style.Height(style.Fill), style.Cursor(func() style.CursorShape {
 		return f.cursor.Get()
 	})).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -809,7 +809,7 @@ func (c *capture) captureTools(s *selection) {
 					const resetLabel = "重新选择截图范围"
 					button(icons.RotateCcw(), resetLabel, nil, func() { c.requestReselect(s) })
 					button(icons.Timer(), "3 秒后重新捕获当前目标 (D)", nil, func() { c.startDelay(s, 3) })
-					button(icons.X(), "取消截图 (Esc)", nil, c.closeSelection)
+					button(icons.X(), "取消截图", nil, c.closeSelection)
 				})
 				status := ui.NewMemo(func() string {
 					s.toolbarChanges.Get()
@@ -932,8 +932,19 @@ func cropFrames(region image.Rectangle, frames []screenFrame) *image.RGBA {
 	return result
 }
 
-func (c *capture) copy(s *selection) {
+func (c *capture) finishCapture(s *selection) {
 	if c.active != s || s.delay != nil || s.dialogOpen {
+		return
+	}
+	if s.region.Empty() || s.dragging && !s.adjusting {
+		c.closeSelection()
+		return
+	}
+	c.copy(s)
+}
+
+func (c *capture) copy(s *selection) {
+	if c.active != s || s.delay != nil || s.dialogOpen || s.region.Empty() {
 		return
 	}
 	c.commitText(s)
@@ -1615,8 +1626,11 @@ func (c *capture) redoAnnotation(s *selection) {
 }
 
 // escapeCapture is the single Esc handler: first it backs out of whatever
-// annotation state is active, then it closes the selection.
+// annotation state is active, then it finishes the capture.
 func (c *capture) escapeCapture(s *selection) {
+	if c.active != s || s.dialogOpen {
+		return
+	}
 	switch {
 	case s.delay != nil:
 		c.cancelDelay(s)
@@ -1632,7 +1646,8 @@ func (c *capture) escapeCapture(s *selection) {
 		s.tool = toolNone
 		c.invalidateCapture(s)
 	default:
-		c.closeSelection()
+		c.finishCapture(s)
+		return
 	}
 	if s.toolbar != nil {
 		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
