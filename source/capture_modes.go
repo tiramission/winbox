@@ -24,7 +24,7 @@ const (
 
 func (c *capture) showCaptureModes(s *selection, monitor image.Rectangle) {
 	const width, height = captureModeWidth, captureModeHeight
-	s.modeBar = mygo.NewWindow(mygo.WindowOptions{
+	s.modeBar = design.NewWindow(mygo.WindowOptions{
 		Title: "截图模式", Width: width, Height: height, Hidden: true, Frameless: true,
 		AlwaysOnTop: true, SkipTaskbar: true, Transparent: true,
 		Content: design.FloatingView(func() {

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/tiramission/winbox/source/internal/config"
+	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
@@ -281,6 +285,48 @@ func TestNativeHotkeyConflictPreservesOriginal(t *testing.T) {
 			return
 		}
 		t.Log("Windows rejected a separately reserved hotkey; original stayed registered until the replacement succeeded and was saved")
+	})
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
+}
+
+func TestNativeAccentIcons(t *testing.T) {
+	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" {
+		t.Skip("requires WINBOX_NATIVE_SMOKE=1 in a desktop session")
+	}
+	var checkErr error
+	mygo.RunOnMain(func() {
+		design.SetAccent("#2864D7")
+		defer design.SetAccent("")
+		tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox-accent-smoke", Icon: design.NativeIcon()})
+		if err != nil {
+			checkErr = err
+			return
+		}
+		defer tray.Destroy()
+		window := design.NewWindow(mygo.WindowOptions{Title: "WinBox icon test", Hidden: true, Content: design.View(func() {})})
+		defer window.Destroy()
+		sendMessage := windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageW")
+		const getIcon, iconSmall = 0x007F, 0
+		before, _, _ := sendMessage.Call(window.NativeHandle(), getIcon, iconSmall, 0)
+		design.SetAccent("#8054CF")
+		app := application{tray: tray}
+		app.refreshNativeIcons()
+		after, _, _ := sendMessage.Call(window.NativeHandle(), getIcon, iconSmall, 0)
+		if before == 0 || after == 0 || before == after {
+			checkErr = fmt.Errorf("window icon did not change: %#x to %#x", before, after)
+			return
+		}
+		bitmap, err := png.Decode(bytes.NewReader(design.NativeIcon()))
+		if err != nil {
+			checkErr = err
+			return
+		}
+		pixel := color.NRGBAModel.Convert(bitmap.At(32, 8)).(color.NRGBA)
+		if pixel != (color.NRGBA{R: 0x80, G: 0x54, B: 0xCF, A: 255}) {
+			checkErr = fmt.Errorf("icon background = %v, want purple", pixel)
+		}
 	})
 	if checkErr != nil {
 		t.Fatal(checkErr)

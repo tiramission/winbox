@@ -168,7 +168,7 @@ func (c *capture) begin() error {
 	c.active = s
 	for i := range s.frames {
 		f := &s.frames[i]
-		f.window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 截图", Width: 200, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: true, Content: design.FloatingView(func() { c.overlay(s, f) })})
+		f.window = design.NewWindow(mygo.WindowOptions{Title: "WinBox 截图", Width: 200, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: true, Content: design.FloatingView(func() { c.overlay(s, f) })})
 		f.window.OnClosed(func() {
 			if c.active == s {
 				c.closeSelection()
@@ -651,7 +651,7 @@ func (c *capture) showActions(s *selection, at image.Point) {
 		c.raiseSelection(s)
 		return
 	}
-	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: toolbarWidth, Height: toolbarHeight, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: design.FloatingView(func() { c.toolbarView(s) })})
+	s.toolbar = design.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: toolbarWidth, Height: toolbarHeight, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: design.FloatingView(func() { c.toolbarView(s) })})
 	winapi.HideSystemChrome(s.toolbar.NativeHandle())
 	toolbar := s.toolbar
 	toolbar.OnClosed(func() {
@@ -1049,7 +1049,7 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 			})
 		})
 	}
-	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: transparent, Content: design.FloatingView(func() {
+	w = design.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: transparent, Content: design.FloatingView(func() {
 		frame := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
 		if transparent {
 			ui.Current().Root().Style(style.Background(style.Transparent))

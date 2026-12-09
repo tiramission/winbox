@@ -34,7 +34,7 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.10.3"
+const appVersion = "0.10.5"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
@@ -118,6 +118,8 @@ func main() {
 		})
 	})
 	var startupErr error
+	stopIconRefresh := mygo.Theme.OnUpdated(a.refreshNativeIcons)
+	defer stopIconRefresh()
 	mygo.App.WhenReady(func() {
 		startupErr = a.start()
 		if startupErr != nil {
@@ -243,8 +245,30 @@ func (a *application) newTrayMenu() *mygo.Menu {
 	return menu
 }
 
+func (a *application) refreshNativeIcons() {
+	if a.tray == nil {
+		return
+	}
+	icon := design.NativeIcon()
+	if icon == nil {
+		return
+	}
+	if err := a.tray.SetIcon(icon, false); err != nil {
+		log.Printf("set WinBox tray icon: %v", err)
+	}
+	for _, window := range mygo.Windows() {
+		if err := window.SetIcon(icon); err != nil {
+			log.Printf("set WinBox window icon: %v", err)
+		}
+	}
+}
+
 func (a *application) start() error {
-	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox", Icon: trayImage, ToolTip: a.trayTip(), Menu: a.newTrayMenu()})
+	icon := design.NativeIcon()
+	if icon == nil {
+		icon = trayImage
+	}
+	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "winbox", Icon: icon, ToolTip: a.trayTip(), Menu: a.newTrayMenu()})
 	if err != nil {
 		return err
 	}
@@ -481,7 +505,7 @@ func (a *application) commandError(name string, err error) {
 
 func (a *application) reportCaptureError(err error) {
 	var win *mygo.Window
-	win = mygo.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: design.View(func() {
+	win = design.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: design.View(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM)).Children(func() {
 			design.WindowHeader("截图失败", func() { win.Close() })
 			ui.Text("无法捕获桌面。"+err.Error()).Style(s.FontSize(design.FontHint), s.NoWrap(false))

@@ -67,7 +67,7 @@ func (hint *shortcutHint) show(key, action string) {
 	}
 	var window *mygo.Window
 	var measuredWidth int
-	window = mygo.NewWindow(mygo.WindowOptions{
+	window = design.NewWindow(mygo.WindowOptions{
 		Title: "WinBox 快捷键提示", Width: initialWidth, Height: height, Hidden: true,
 		Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, IgnoreMouseEvents: true,
 		Transparent: true, Content: design.View(func() {

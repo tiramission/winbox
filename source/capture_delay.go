@@ -40,7 +40,7 @@ func (c *capture) startDelay(s *selection, seconds int) {
 	winapi.RestoreForeground(s.previous)
 
 	const width, height = 290, 76
-	delay.window = mygo.NewWindow(mygo.WindowOptions{
+	delay.window = design.NewWindow(mygo.WindowOptions{
 		Title: "延时截图", Width: width, Height: height, Frameless: true, Hidden: true,
 		Transparent: true, AlwaysOnTop: true, SkipTaskbar: true,
 		Content: design.FloatingView(func() {

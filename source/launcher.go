@@ -175,7 +175,7 @@ func (l *launcher) preferredHeight() int {
 func (l *launcher) createWindow() {
 	l.width = l.preferredWidth()
 	l.height = l.preferredHeight()
-	l.window = mygo.NewWindow(mygo.WindowOptions{
+	l.window = design.NewWindow(mygo.WindowOptions{
 		Title: "WinBox 快速运行", Hidden: true,
 		Width: l.width, Height: l.height,
 		MinWidth: l.width, MinHeight: launcherMinH, MaxWidth: l.width, MaxHeight: launcherMaxH,

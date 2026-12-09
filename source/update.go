@@ -158,7 +158,7 @@ func (a *application) closeUpdateWindow() {
 
 func (a *application) showUpdateWindow() {
 	if a.updateWindow == nil {
-		a.updateWindow = mygo.NewWindow(mygo.WindowOptions{
+		a.updateWindow = design.NewWindow(mygo.WindowOptions{
 			Title: "WinBox 更新",
 			Width: updateWindowWidth, Height: updateWindowHeight,
 			MinWidth: updateWindowWidth, MinHeight: updateWindowHeight,

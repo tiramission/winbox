@@ -30,7 +30,7 @@ const (
 
 func (a *application) showSettings() {
 	if a.settings == nil {
-		a.settings = mygo.NewWindow(mygo.WindowOptions{
+		a.settings = design.NewWindow(mygo.WindowOptions{
 			Title: "WinBox", Width: 780, Height: 660, MinWidth: 680, MinHeight: 540,
 			Frameless: true, Transparent: true, Vibrancy: mygo.VibrancySidebar,
 			Content: design.View(a.settingsView),
@@ -1042,6 +1042,7 @@ func (a *application) accentColorPicker() {
 				a.preferences = next
 				selected.Set(choice.Value)
 				design.SetAccent(choice.Value)
+				a.refreshNativeIcons()
 			}).Tooltip(choice.Label)
 		}
 	})
