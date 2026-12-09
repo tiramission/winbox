@@ -34,7 +34,7 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.10.3"
+const appVersion = "0.10.4"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
@@ -434,6 +434,13 @@ func (a *application) executeCommandHotkey(id string) {
 	for _, entry := range a.preferences.CommandHotkeys {
 		if entry.ID == id && entry.Enabled {
 			switch id {
+			case config.WindowsSearchHotkeyID:
+				if err := winapi.OpenWindowsSearch(); err != nil {
+					a.commandError(entry.Name, err)
+				} else {
+					a.showShortcutHint(entry.Key, entry.Name)
+				}
+				return
 			case config.CloseWindowHotkeyID:
 				winapi.CloseForegroundWindow()
 				a.showShortcutHint(entry.Key, entry.Name)
