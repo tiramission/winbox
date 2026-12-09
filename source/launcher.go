@@ -180,7 +180,7 @@ func (l *launcher) createWindow() {
 		Width: l.width, Height: l.height,
 		MinWidth: l.width, MinHeight: launcherMinH, MaxWidth: l.width, MaxHeight: launcherMaxH,
 		Frameless: true, SkipTaskbar: true, AlwaysOnTop: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
-		Content: ui.View(l.view),
+		Content: design.View(l.view),
 	})
 	l.window.OnClosed(func() { l.window = nil })
 	winapi.RoundWindow(l.window.NativeHandle())
@@ -630,7 +630,7 @@ func (l *launcher) stopEverythingFromLauncher() {
 func (l *launcher) componentReady(index int) bool {
 	snap := l.fileSearch.Snapshot()
 	if index == 0 {
-		return snap.Everything.State == everything.StateInstalled || snap.Everything.State == everything.StateExternal
+		return snap.Everything.State == everything.StateInstalled
 	}
 	return snap.ES.State == everything.StateInstalled
 }

@@ -42,7 +42,7 @@ func (c *capture) startDelay(s *selection, seconds int) {
 	delay.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: "延时截图", Width: width, Height: height, Frameless: true, Hidden: true,
 		Transparent: true, AlwaysOnTop: true, SkipTaskbar: true,
-		Content: ui.View(func() {
+		Content: design.View(func() {
 			ui.Current().Root().Style(style.Background(style.Transparent))
 			ui.Shortcut(0, ui.KeyEscape, func() { c.cancelDelay(s) })
 			for _, option := range []struct {

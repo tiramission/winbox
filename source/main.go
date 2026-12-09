@@ -106,6 +106,7 @@ func main() {
 	if err != nil {
 		a.startupProblem = "无法读取设置：" + err.Error()
 	}
+	design.SetAccent(a.preferences.AccentColor)
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
 		mygo.RunOnMain(func() {
@@ -314,9 +315,6 @@ func (a *application) startFileSearch() {
 			}
 		})
 	})
-	if a.preferences.Everything.External != "" {
-		_ = a.fileSearch.SetExternal(a.preferences.Everything.External)
-	}
 	a.launcher.fileSearch = a.fileSearch
 }
 
@@ -483,7 +481,7 @@ func (a *application) commandError(name string, err error) {
 
 func (a *application) reportCaptureError(err error) {
 	var win *mygo.Window
-	win = mygo.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: ui.View(func() {
+	win = mygo.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: design.View(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM)).Children(func() {
 			design.WindowHeader("截图失败", func() { win.Close() })
 			ui.Text("无法捕获桌面。"+err.Error()).Style(s.FontSize(design.FontHint), s.NoWrap(false))

@@ -23,7 +23,7 @@ func (a *application) showGuide() {
 	a.guide = mygo.NewWindow(mygo.WindowOptions{
 		Title: "欢迎使用 WinBox", Width: 500, Height: 580, MinWidth: 460, MinHeight: 560,
 		Frameless: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
-		Content: ui.View(func() { a.guideView(a.dismissGuide) }),
+		Content: design.View(func() { a.guideView(a.dismissGuide) }),
 	})
 	winapi.RoundWindow(a.guide.NativeHandle())
 	winapi.TrimCaption(a.guide.NativeHandle())

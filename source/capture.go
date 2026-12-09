@@ -26,7 +26,7 @@ import (
 const pinHintDuration = 600 * time.Millisecond
 
 const (
-	toolbarWidth      = 428
+	toolbarWidth      = 496
 	toolbarHeight     = 64
 	textToolbarWidth  = 320
 	textToolbarHeight = 43
@@ -168,7 +168,7 @@ func (c *capture) begin() error {
 	c.active = s
 	for i := range s.frames {
 		f := &s.frames[i]
-		f.window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 截图", Width: 200, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: true, Content: ui.View(func() { c.overlay(s, f) })})
+		f.window = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 截图", Width: 200, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: true, Content: design.View(func() { c.overlay(s, f) })})
 		f.window.OnClosed(func() {
 			if c.active == s {
 				c.closeSelection()
@@ -651,7 +651,7 @@ func (c *capture) showActions(s *selection, at image.Point) {
 		c.raiseSelection(s)
 		return
 	}
-	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: toolbarWidth, Height: toolbarHeight, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: ui.View(func() { c.toolbarView(s) })})
+	s.toolbar = mygo.NewWindow(mygo.WindowOptions{Title: "截图操作", Width: toolbarWidth, Height: toolbarHeight, Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, Hidden: true, Transparent: true, Content: design.View(func() { c.toolbarView(s) })})
 	winapi.HideSystemChrome(s.toolbar.NativeHandle())
 	toolbar := s.toolbar
 	toolbar.OnClosed(func() {
@@ -755,23 +755,14 @@ func (c *capture) captureTools(s *selection) {
 						button(m.icon(), m.tool.label()+" ("+m.tool.hotkey()+")", func() bool { s.toolbarChanges.Get(); return s.tool == m.tool }, func() { c.pickTool(s, m.tool) })
 					}
 					annotateSeparator()
-					colorHint := func() string {
-						s.toolbarChanges.Get()
-						return "标注颜色 (Tab)：当前" + annotateColorNames[s.color]
-					}
-					swatches := ui.ButtonBase().Label(colorHint).Style(captureToolStyle).Children(func() {
-						ui.Box().Style(style.Width(13), style.Height(13), style.Radius(4), style.BorderWidth(1),
-							style.BorderColor(style.Palette.Text.Alpha(.26)),
-							style.Background(func() style.Color {
-								s.toolbarChanges.Get()
-								col := annotateColors[s.color]
-								return style.RGBA(col.R, col.G, col.B, float32(col.A)/255)
-							}))
-					})
-					describe(swatches, colorHint)
-					swatches.OnClick(func() {
-						if s.toolbar != nil {
-							captureChoiceMenu(s.toolbar, annotateColorNames[:], s.color, func(index int) { c.pickColor(s, index) })
+					ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(1)).Children(func() {
+						for index, color := range annotateColors {
+							label := "标注颜色：" + annotateColorNames[index]
+							active := func() bool { s.toolbarChanges.Get(); return s.color == index }
+							swatch := design.ColorSwatch(label, style.RGB(color.R, color.G, color.B), active, 22, func() {
+								c.pickColor(s, index)
+							})
+							describe(swatch, func() string { return label + "（Tab 切换）" })
 						}
 					})
 					strokeHint := func() string {
@@ -1058,7 +1049,7 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 			})
 		})
 	}
-	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: transparent, Content: ui.View(func() {
+	w = mygo.NewWindow(mygo.WindowOptions{Title: "WinBox 贴图", Width: 200, Height: 160, Frameless: true, Hidden: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: transparent, Content: design.View(func() {
 		frame := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
 		if transparent {
 			ui.Current().Root().Style(style.Background(style.Transparent))
@@ -1072,9 +1063,10 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 			// enough to lift the pin off the desktop without eating into the
 			// picture. The pin never takes the focus, so the accent comes from
 			// design rather than the window's dimmed palette.
-			p.Border(r, design.Accent.Alpha(0.95), 1, 4)
+			accent := design.Accent()
+			p.Border(r, accent.Alpha(0.95), 1, 4)
 			if r.W > 6 && r.H > 6 {
-				p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, design.Accent.Mix(style.RGB(255, 255, 255), 0.55).Alpha(0.4), 1, 3)
+				p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, accent.Mix(style.RGB(255, 255, 255), 0.55).Alpha(0.4), 1, 3)
 			}
 		})
 		frame.Children(func() {
@@ -1574,9 +1566,7 @@ func (c *capture) cycleColor(s *selection) {
 func (c *capture) pickColor(s *selection, index int) {
 	s.color = index
 	c.invalidateCapture(s)
-	if s.toolbar != nil {
-		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
-	}
+	s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
 }
 
 func captureChoiceMenu(toolbar *mygo.Window, options []string, selected int, choose func(int)) {

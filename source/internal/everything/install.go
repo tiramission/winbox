@@ -24,9 +24,6 @@ const (
 	StateDownloading
 	StateFailed
 	StateInstalled
-	// StateExternal marks Everything itself pointing at a program the user
-	// picked outside the WinBox directory. ES is always WinBox's own copy.
-	StateExternal
 )
 
 // ComponentState is what the settings page shows for one download.
@@ -41,7 +38,6 @@ type ComponentState struct {
 // Snapshot is a consistent view of the managed install.
 type Snapshot struct {
 	Dir        string
-	External   string
 	Everything ComponentState
 	ES         ComponentState
 	HostMarked bool
@@ -102,11 +98,10 @@ var downloadClient = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFr
 
 // Manager owns the portable Everything install and its downloaded parts.
 type Manager struct {
-	mu       sync.Mutex
-	dir      string
-	external string
-	states   [2]ComponentState
-	cancel   context.CancelFunc
+	mu     sync.Mutex
+	dir    string
+	states [2]ComponentState
+	cancel context.CancelFunc
 	// changed is called when a download makes visible progress.
 	changed func()
 	last    time.Time
@@ -132,51 +127,16 @@ func (m *Manager) SetChanged(fn func()) {
 func (m *Manager) Snapshot() Snapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, externalExists := externalProgram(m.external)
-	if !externalExists {
-		m.external = ""
-		m.refreshLocked()
-	}
+	m.refreshLocked()
 	marked := false
 	if data, err := os.ReadFile(filepath.Join(m.dir, hostMarker)); err == nil && strings.TrimSpace(string(data)) != "" {
 		marked = true
 	}
-	return Snapshot{Dir: m.dir, External: m.external, Everything: m.states[0], ES: m.states[1], HostMarked: marked}
-}
-
-// SetExternal points Everything at a program outside the WinBox directory. The
-// file must carry a valid voidtools signature; it is never copied.
-func (m *Manager) SetExternal(path string) error {
-	name, err := verifySigner(path)
-	if err != nil {
-		return fmt.Errorf("%s 的签名无法验证：%w", filepath.Base(path), err)
-	}
-	if !strings.Contains(strings.ToLower(name), strings.ToLower(everythingSigner)) {
-		return fmt.Errorf("%s 的签名者是 %s，不是 %s", filepath.Base(path), name, everythingSigner)
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.external = path
-	m.refreshLocked()
-	return nil
-}
-
-// ClearExternal returns Everything to the copy downloaded into the WinBox
-// directory.
-func (m *Manager) ClearExternal() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.external = ""
-	m.refreshLocked()
+	return Snapshot{Dir: m.dir, Everything: m.states[0], ES: m.states[1], HostMarked: marked}
 }
 
 // ProgramPath is the Everything executable in use.
 func (m *Manager) ProgramPath() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.external != "" {
-		return m.external
-	}
 	return filepath.Join(m.dir, "everything.exe")
 }
 
@@ -199,8 +159,7 @@ func (m *Manager) ProgramDir() string {
 // Ready reports whether a query can be attempted at all.
 func (m *Manager) Ready() bool {
 	snap := m.Snapshot()
-	program := snap.Everything.State == StateInstalled || snap.Everything.State == StateExternal
-	return program && snap.ES.State == StateInstalled
+	return snap.Everything.State == StateInstalled && snap.ES.State == StateInstalled
 }
 
 // Cancel stops a running download.
@@ -410,11 +369,6 @@ func (m *Manager) Remove(index int) error {
 			}
 		}
 	}
-	m.mu.Lock()
-	if component.ID == "everything" {
-		m.external = ""
-	}
-	m.mu.Unlock()
 	m.refresh()
 	return joined
 }
@@ -428,14 +382,6 @@ func (m *Manager) refresh() {
 func (m *Manager) refreshLocked() {
 	for i, component := range Components {
 		state := ComponentState{State: StateMissing, Total: component.Size}
-		if component.ID == "everything" && m.external != "" {
-			if version := windowsVersion(m.external); version != "" {
-				state.State = StateExternal
-				state.Version = version
-			}
-			m.states[i] = state
-			continue
-		}
 		if installed(m.dir, component) {
 			state.State = StateInstalled
 			state.Version = windowsVersion(filepath.Join(m.dir, component.Entries[0]))
@@ -455,17 +401,6 @@ func installed(dir string, component Component) bool {
 		}
 	}
 	return true
-}
-
-func externalProgram(path string) (os.FileInfo, bool) {
-	if path == "" {
-		return nil, false
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return nil, false
-	}
-	return info, true
 }
 
 func extractArchive(archive string, component Component, dir string) ([]string, error) {

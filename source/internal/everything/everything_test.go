@@ -9,19 +9,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"reflect"
+	"strings"
 	"testing"
 )
 
 func TestQueryTermsTreatInputAsText(t *testing.T) {
 	cases := map[string][]string{
-		"报告 2024":    {"报告", "2024"},
-		"a*b":        {"a", "b"},
+		"报告 2024":     {"报告", "2024"},
+		"a*b":         {"a", "b"},
 		"ext:exe | x": {"ext:exe", "x"},
-		`"quoted"`:   {"quoted"},
-		"-starts":    {"starts"},
-		"  spaced  ": {"spaced"},
+		`"quoted"`:    {"quoted"},
+		"-starts":     {"starts"},
+		"  spaced  ":  {"spaced"},
 	}
 	for input, want := range cases {
 		if got := QueryTerms(input, false); !reflect.DeepEqual(got, want) {
@@ -188,48 +188,6 @@ func TestManagerCleanupRemovesInterruptedDownload(t *testing.T) {
 	New(dir)
 	if _, err := os.Stat(filepath.Join(dir, ".download")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a stale download directory survived startup")
-	}
-}
-
-func TestExternalProgramReplacesTheManagedCopy(t *testing.T) {
-	dir := t.TempDir()
-	external := filepath.Join(dir, "other", "Everything.exe")
-	if err := os.MkdirAll(filepath.Dir(external), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(external, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	original := verifySigner
-	originalVersion := windowsVersion
-	verifySigner = func(string) (string, error) { return everythingSigner, nil }
-	windowsVersion = func(string) string { return "9.9.9" }
-	defer func() { verifySigner = original; windowsVersion = originalVersion }()
-
-	manager := New(dir)
-	if err := manager.SetExternal(external); err != nil {
-		t.Fatal(err)
-	}
-	snap := manager.Snapshot()
-	if snap.Everything.State != StateExternal || snap.Everything.Version != "9.9.9" {
-		t.Fatalf("external program state: %#v", snap.Everything)
-	}
-	if manager.ProgramPath() != external {
-		t.Fatalf("ProgramPath = %q, want %q", manager.ProgramPath(), external)
-	}
-}
-
-func TestExternalProgramRejectsAnotherSigner(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "Everything.exe")
-	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	original := verifySigner
-	verifySigner = func(string) (string, error) { return "Somebody Else", nil }
-	defer func() { verifySigner = original }()
-	if err := New(dir).SetExternal(path); err == nil {
-		t.Fatal("a program signed by another publisher must be rejected")
 	}
 }
 

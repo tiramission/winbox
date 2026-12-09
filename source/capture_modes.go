@@ -27,7 +27,7 @@ func (c *capture) showCaptureModes(s *selection, monitor image.Rectangle) {
 	s.modeBar = mygo.NewWindow(mygo.WindowOptions{
 		Title: "截图模式", Width: width, Height: height, Hidden: true, Frameless: true,
 		AlwaysOnTop: true, SkipTaskbar: true, Transparent: true,
-		Content: ui.View(func() {
+		Content: design.View(func() {
 			ui.Current().Root().Style(style.Background(style.Transparent))
 			surface := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center))
 			surface.OnHover(func(over bool) {

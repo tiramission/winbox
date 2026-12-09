@@ -164,7 +164,7 @@ func (a *application) showUpdateWindow() {
 			MinWidth: updateWindowWidth, MinHeight: updateWindowHeight,
 			MaxWidth: updateWindowWidth, MaxHeight: updateWindowHeight,
 			Frameless: true, SkipTaskbar: true, Hidden: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
-			Content: ui.View(a.updateView),
+			Content: design.View(a.updateView),
 		})
 		a.updateWindow.OnClosed(func() { a.updateWindow = nil })
 		winapi.RoundWindow(a.updateWindow.NativeHandle())

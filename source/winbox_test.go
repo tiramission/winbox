@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/tiramission/winbox/source/internal/apps"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/everything"
+	"github.com/tiramission/winbox/source/internal/icons"
 	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
@@ -232,6 +234,7 @@ func TestPreferencesOverwriteAndReload(t *testing.T) {
 	}
 	p.Features[1] = config.Feature{Enabled: false, Key: "Ctrl+Shift+F2"}
 	p.HideShortcutHints = true
+	p.AccentColor = "#8054CF"
 	p.DisableSmartSelection = true
 	p.CommandHotkeys = append(p.CommandHotkeys, config.CommandHotkey{
 		ID: "custom-test", Name: "记事本", Key: "Ctrl+Alt+N", Command: "notepad.exe", Enabled: true,
@@ -242,6 +245,28 @@ func TestPreferencesOverwriteAndReload(t *testing.T) {
 	got, err := config.Load(path)
 	if err != nil || !reflect.DeepEqual(got, p) {
 		t.Fatalf("reload got %#v, %v", got, err)
+	}
+}
+
+func TestAccentSwatchesSaveAndReset(t *testing.T) {
+	defer design.SetAccent("")
+	path := filepath.Join(t.TempDir(), "settings.json")
+	preferences, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := application{path: path, preferences: preferences}
+	tester := ui.NewTester(app.accentColorPicker, 300, 72)
+	for _, choice := range []struct{ label, value string }{
+		{"紫色", "#8054CF"}, {"默认", ""},
+	} {
+		if err := tester.Click("强调色：" + choice.label); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := config.Load(path)
+		if err != nil || saved.AccentColor != choice.value {
+			t.Fatalf("accent after choosing %s: %q, %v", choice.label, saved.AccentColor, err)
+		}
 	}
 }
 
@@ -259,6 +284,23 @@ func TestCloseWindowHotkeyAddedToExistingPreferences(t *testing.T) {
 		entries[1].ID != config.CloseWindowHotkeyID || entries[1].Key != "Alt+Q" || !entries[1].Enabled ||
 		entries[2].ID != config.PinImageHotkeyID || entries[2].Key != "F2" || !entries[2].Enabled {
 		t.Fatalf("upgraded shortcuts: %+v", entries)
+	}
+}
+
+func TestSettingsRecordKeepsTrailingControlsVisible(t *testing.T) {
+	title := strings.Repeat("ApplicationVerifier", 12)
+	for _, selectable := range []bool{false, true} {
+		tester := ui.NewTester(func() {
+			settingsRecordRow(title, strings.Repeat("Long detail ", 12), "状态", "", nil, icons.Package,
+				style.Palette.TextMuted, false, selectable, func() { ui.Button("操作") })
+		}, 280, 160)
+		name, nameFound := tester.Find(title)
+		badge, badgeFound := tester.Find("状态")
+		action, actionFound := tester.Find("操作")
+		if !nameFound || !badgeFound || !actionFound || name.X+name.W >= badge.X ||
+			badge.X+badge.W >= action.X || action.X+action.W > 280 {
+			t.Fatalf("row controls overlap or overflow: name=%+v badge=%+v action=%+v", name, badge, action)
+		}
 	}
 }
 
@@ -505,6 +547,22 @@ func TestToolbarBoundsUseTargetMonitorDPI(t *testing.T) {
 	want := image.Rect(-1920, 848, -1266, 950)
 	if got != want {
 		t.Fatalf("toolbar bounds = %v, want %v", got, want)
+	}
+}
+
+func TestCaptureToolbarSelectsAnnotationColor(t *testing.T) {
+	screen := &capture{}
+	selection := &selection{}
+	tester := ui.NewTester(func() { screen.toolbarView(selection) }, toolbarWidth, toolbarHeight)
+	if err := tester.Click("标注颜色：白色"); err != nil {
+		t.Fatal(err)
+	}
+	if selection.color != 3 {
+		t.Fatalf("annotation color = %d, want white", selection.color)
+	}
+	cancel, ok := tester.Find("取消截图")
+	if !ok || cancel.X+cancel.W > toolbarWidth {
+		t.Fatal("annotation palette displaced the cancel button outside the toolbar")
 	}
 }
 
@@ -874,10 +932,13 @@ func TestFileSearchPageShowsItsRows(t *testing.T) {
 	a.settingsState.Category = categoryFiles
 	tt := ui.NewTester(a.settingsView, 780, 660)
 	tt.Frame()
-	for _, title := range []string{"启用文件搜索", "运行状态", "Everything", "ES 命令行", "检查新版本", "程序位置", "运行方式", "文件结果条数", "允许 Everything 语法"} {
+	for _, title := range []string{"启用文件搜索", "运行状态", "Everything", "ES 命令行", "检查新版本", "运行方式", "文件结果条数", "允许 Everything 语法"} {
 		if !tt.HasText(title) {
 			t.Errorf("file search page is missing %q", title)
 		}
+	}
+	if tt.HasText("程序位置") {
+		t.Error("the file search page still offers program location selection")
 	}
 	// Everything never outlives WinBox, so the page must not offer to keep it.
 	if tt.HasText("保留 Everything") {

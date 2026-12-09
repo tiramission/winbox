@@ -70,7 +70,7 @@ func (hint *shortcutHint) show(key, action string) {
 	window = mygo.NewWindow(mygo.WindowOptions{
 		Title: "WinBox 快捷键提示", Width: initialWidth, Height: height, Hidden: true,
 		Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, IgnoreMouseEvents: true,
-		Transparent: true, Content: ui.View(func() {
+		Transparent: true, Content: design.View(func() {
 			ui.Current().Root().Style(s.Background(s.Transparent))
 
 			// Measure both lines before laying them out, so the card hugs its

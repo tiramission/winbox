@@ -108,10 +108,9 @@ var LimitChoices = []int{5, 8, 12}
 // results appear in the launcher. Everything never outlives WinBox, so there is
 // no setting for keeping it running.
 type EverythingOptions struct {
-	Enabled     bool   `json:"enabled"`
-	External    string `json:"external,omitempty"`
-	Limit       int    `json:"limit"`
-	AllowSyntax bool   `json:"allowSyntax,omitempty"`
+	Enabled     bool `json:"enabled"`
+	Limit       int  `json:"limit"`
+	AllowSyntax bool `json:"allowSyntax,omitempty"`
 }
 
 // DefaultEverything leaves file search off until the user installs and starts
@@ -123,6 +122,7 @@ var FileLimitChoices = []int{3, 5, 8}
 
 // Preferences is everything WinBox keeps between launches.
 type Preferences struct {
+	AccentColor           string            `json:"accentColor,omitempty"`
 	Startup               bool              `json:"startup"`
 	Welcome               bool              `json:"welcome"`
 	Magnifier             bool              `json:"magnifier"`
@@ -169,6 +169,7 @@ func Load(path string) (Preferences, error) {
 	// A file written before search sources existed has no search block, so the
 	// defaults above survive the unmarshal. Only a bad count needs repair.
 	value.NormalizeSearch()
+	value.AccentColor = NormalizeAccentColor(value.AccentColor)
 	value.NormalizeEverything()
 	if value.AnnotateColor < 0 || value.AnnotateColor > 3 {
 		value.AnnotateColor = 0

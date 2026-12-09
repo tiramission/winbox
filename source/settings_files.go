@@ -71,8 +71,6 @@ func (a *application) fileSettingsGroups() []settingsGroup {
 				}},
 		}},
 		{ID: "program", Title: "程序", Items: []settingsItem{
-			{ID: "location", Title: "程序位置", Description: a.fileLocationText(), Keywords: []string{"位置", "路径", "everything.exe", "外部", "选择"},
-				Build: func() { a.fileLocationControls() }},
 			{ID: "lifecycle", Title: "运行方式", Description: "Everything 只在设置里手动启动，并随 WinBox 退出一起停止，不会留在后台", Keywords: []string{"退出", "关闭", "生命周期", "后台", "everything"},
 				Build: func() {}},
 		}},
@@ -163,7 +161,7 @@ func transitionButton(label string) {
 
 func (a *application) fileStatusControls() {
 	snap := a.fileSnapshot()
-	ready := (snap.Everything.State == everything.StateInstalled || snap.Everything.State == everything.StateExternal) && snap.ES.State == everything.StateInstalled
+	ready := snap.Everything.State == everything.StateInstalled && snap.ES.State == everything.StateInstalled
 	ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
 		switch a.fileState.phase {
 		case filePhaseStarting:
@@ -209,8 +207,6 @@ func (a *application) fileComponentText(index int) string {
 		return state.Problem + "，可重试"
 	case everything.StateInstalled:
 		return "已安装 " + state.Version + size
-	case everything.StateExternal:
-		return "使用外部位置 · " + state.Version
 	}
 	return fmt.Sprintf("未下载 · %s", component.Version)
 }
@@ -252,7 +248,7 @@ func (a *application) fileComponentControls(index int) {
 			})
 		case everything.StateFailed:
 			design.Button("重试", design.ButtonPrimary).Label("重新下载 " + component.Name).OnClick(func() { a.downloadComponent(index) })
-		case everything.StateInstalled, everything.StateExternal:
+		case everything.StateInstalled:
 			design.Button("移除", design.ButtonGhost).Label("移除 " + component.Name).OnClick(func() { a.removeComponent(index) })
 		default:
 			design.Button("下载", design.ButtonPrimary).Label("下载 " + component.Name).OnClick(func() { a.downloadComponent(index) })
@@ -266,28 +262,6 @@ func (a *application) fileVersionText() string {
 		return "已是最新 · " + everything.Components[0].Version + " / " + everything.Components[1].Version
 	}
 	return "内置版本 " + everything.Components[0].Version + " / " + everything.Components[1].Version
-}
-
-func (a *application) fileLocationText() string {
-	if a.preferences.Everything.External != "" {
-		return a.preferences.Everything.External
-	}
-	snap := a.fileSnapshot()
-	if snap.Dir == "" {
-		return "WinBox 自己的目录"
-	}
-	// The managed program is always everything.exe beside its database, so the
-	// directory reads better than a long path that wraps mid-name.
-	return snap.Dir
-}
-
-func (a *application) fileLocationControls() {
-	ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
-		design.Button("选择…", design.ButtonSecondary).Label("选择本地已有的 Everything.exe").OnClick(a.chooseExternalEverything)
-		if a.preferences.Everything.External != "" {
-			design.Button("恢复内置", design.ButtonGhost).OnClick(a.restoreBundledEverything)
-		}
-	})
 }
 
 func (a *application) fileLimitSelect() {
@@ -485,53 +459,6 @@ func (a *application) fileSearchAnswers() bool {
 	return err == nil
 }
 
-func (a *application) chooseExternalEverything() {
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: a.settings,
-			Title:  "选择 Everything.exe",
-			Filters: []mygo.FileFilter{{
-				Name:       "Everything",
-				Extensions: []string{"exe"},
-			}},
-		})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		mygo.RunOnMain(func() { a.applyExternalEverything(paths[0]) })
-	}()
-}
-
-func (a *application) applyExternalEverything(path string) {
-	if a.fileSearch == nil {
-		return
-	}
-	if err := a.fileSearch.SetExternal(path); err != nil {
-		a.toastMessage, a.toastKind = err.Error(), "danger"
-		if a.settings != nil {
-			a.refreshSettingsView()
-		}
-		return
-	}
-	if everything.HostActive(a.fileSearch.Dir()) {
-		_ = everything.StopHost(a.fileSearch.Dir())
-		waitForHostExit(a.fileSearch.Dir(), 2*time.Second)
-	}
-	a.updateFileOptions(func(o *config.EverythingOptions) { o.External = path })
-}
-
-func (a *application) restoreBundledEverything() {
-	if a.fileSearch == nil {
-		return
-	}
-	a.fileSearch.ClearExternal()
-	if everything.HostActive(a.fileSearch.Dir()) {
-		_ = everything.StopHost(a.fileSearch.Dir())
-		waitForHostExit(a.fileSearch.Dir(), 2*time.Second)
-	}
-	a.updateFileOptions(func(o *config.EverythingOptions) { o.External = "" })
-}
-
 func (a *application) checkFileSearchUpdates() {
 	snap := a.fileSnapshot()
 	latestEverything := everything.Components[0].Version
@@ -555,7 +482,7 @@ func (a *application) refreshFileSearchStatus() {
 	}
 	snap := a.fileSearch.Snapshot()
 	if !a.preferences.Everything.Enabled || snap.ES.State != everything.StateInstalled ||
-		(snap.Everything.State != everything.StateInstalled && snap.Everything.State != everything.StateExternal) {
+		snap.Everything.State != everything.StateInstalled {
 		a.fileState = fileSearchState{checked: time.Now()}
 		a.scheduleFileStatusRefresh()
 		return
@@ -623,12 +550,16 @@ func (a *application) applyCaptureOption(change func(*config.Preferences)) {
 }
 
 func (a *application) annotateColorSelect() {
-	choices := make([]int, len(annotateColors))
-	for i := range choices {
-		choices[i] = i
-	}
-	design.Select(a.preferences.AnnotateColor, choices, "默认颜色", func(i int) string { return annotateColorNames[i] }, func(color int) {
-		a.applyCaptureOption(func(p *config.Preferences) { p.AnnotateColor = color })
+	ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(design.SpaceXS)).Children(func() {
+		for index, color := range annotateColors {
+			name := annotateColorNames[index]
+			current := a.preferences.AnnotateColor == index
+			design.ColorSwatch("默认颜色："+name, s.RGB(color.R, color.G, color.B), func() bool { return current }, 28, func() {
+				if !current {
+					a.applyCaptureOption(func(p *config.Preferences) { p.AnnotateColor = index })
+				}
+			}).Tooltip(name)
+		}
 	})
 }
 

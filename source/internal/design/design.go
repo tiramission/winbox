@@ -46,10 +46,38 @@ const (
 	KeycapHintPadding  = 5
 )
 
-// Accent is the theme's accent as it looks in a window that is never drawn
-// active, such as the floating shortcut hint or a pin: a palette accent would
-// fade to the inactive gray there.
-var Accent = s.LightDark(ui.LightTheme().Accent, ui.DarkTheme().Accent)
+var defaultAccent = s.LightDark(ui.LightTheme().Accent, ui.DarkTheme().Accent)
+var accentColor ui.Signal[s.Color]
+
+func SetAccent(value string) {
+	color, _ := s.ParseHex(value)
+	accentColor.Set(color)
+}
+
+// Accent keeps its color in floating windows that never take focus.
+func Accent() s.Color {
+	if color := accentColor.Get(); color.IsSet() {
+		return color
+	}
+	return defaultAccent
+}
+
+func View(content func()) *ui.Content {
+	return ui.View(func() {
+		ctx := ui.Current()
+		ui.Effect(func() {
+			color := accentColor.Get()
+			if !color.IsSet() {
+				ctx.SetThemes(nil, nil)
+				return
+			}
+			prefs := ctx.Preferences()
+			prefs.Accent = color
+			ctx.SetThemes(ui.LightTheme().WithPreferences(prefs), ui.DarkTheme().WithPreferences(prefs))
+		})
+		content()
+	})
+}
 
 // PageTitle is the heading of a settings-like page.
 func PageTitle(text string) ui.Element {

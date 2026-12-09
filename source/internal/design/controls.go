@@ -3,6 +3,7 @@ package design
 import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/tiramission/winbox/source/internal/icons"
 )
 
 type ButtonVariant uint8
@@ -46,6 +47,30 @@ func IconButton(icon *ui.SVG, label string, size IconButtonSize) ui.Element {
 func Switch(on bool, label string, update func(bool)) ui.Element {
 	value := ui.NewSignal(on)
 	return ui.Switch(value, "").Label(label).OnChange(func() { update(value.Peek()) })
+}
+
+func ColorSwatch(label string, color style.Color, selected func() bool, size int, choose func()) ui.Element {
+	dot := size - 8
+	return Button("", ButtonGhost).Label(label).Selected(selected).
+		Style(style.Width(size), style.Height(size), style.MinWidth(size), style.MinHeight(size),
+			style.NoShrink(true), style.Padding(0), style.Radius(float32(size)/2),
+			style.Align(style.Center), style.Justify(style.Center),
+			style.BorderWidth(1), style.BorderColor(style.Transparent),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.When(selected, style.BorderColor(style.Palette.Text), style.Background(style.Palette.Text.Alpha(0.06)))).
+		OnClick(choose).Children(func() {
+		if !color.IsSet() {
+			ui.Icon(icons.RotateCcw()).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted))
+			return
+		}
+		ui.Box().Style(style.Width(dot), style.Height(dot), style.Radius(float32(dot)/2),
+			style.Background(color), style.BorderWidth(1), style.BorderColor(style.Palette.Text.Alpha(0.24)),
+			style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(icons.Check()).Style(style.Width(10), style.Height(10),
+				style.TextColor(ui.LightTheme().WithAccent(color).AccentText),
+				style.Invisible(func() bool { return !selected() }))
+		})
+	})
 }
 
 func Select[T comparable](value T, choices []T, label string, format func(T) string, update func(T)) {

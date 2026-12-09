@@ -33,7 +33,7 @@ func (a *application) showSettings() {
 		a.settings = mygo.NewWindow(mygo.WindowOptions{
 			Title: "WinBox", Width: 780, Height: 660, MinWidth: 680, MinHeight: 540,
 			Frameless: true, Transparent: true, Vibrancy: mygo.VibrancySidebar,
-			Content: ui.View(a.settingsView),
+			Content: design.View(a.settingsView),
 		})
 		winapi.RoundWindow(a.settings.NativeHandle())
 		winapi.TrimCaption(a.settings.NativeHandle())
@@ -352,14 +352,14 @@ func settingsRecordRow(name, detail, status, hint string, icon *ui.Bitmap, fallb
 				ui.Icon(fallback).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
 			}
 		})
-		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(name).Style(s.FontSize(design.FontBody), s.TextColor(nameColor), s.Width(s.Fill), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(0), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
+			ui.Text(name).Style(s.FontSize(design.FontBody), s.TextColor(nameColor), s.Width(s.Fill), s.MinWidth(0), s.SingleLine(true))
 			if detail != "" {
 				subtitle := ui.Text(detail).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill), s.MinWidth(0))
 				if selectableDetail {
 					subtitle.Style(s.NoWrap(false)).Selectable()
 				} else {
-					subtitle.Style(s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
+					subtitle.Style(s.SingleLine(true))
 				}
 			}
 		})
@@ -725,6 +725,9 @@ func (a *application) shortcutConflict(key string, featureIndex int, hotkeyID st
 func (a *application) settingsCategories() []settingsCategory {
 	return []settingsCategory{
 		{ID: categoryGeneral, Title: "常规", Icon: icons.Settings(), Groups: []settingsGroup{
+			{ID: "appearance", Title: "外观", Items: []settingsItem{
+				{ID: "accent-color", Title: "强调色", Description: "应用于选中状态、按钮和浮层", Keywords: []string{"外观", "主题", "颜色"}, Build: a.accentColorPicker},
+			}},
 			{ID: "startup", Title: "启动", Items: []settingsItem{
 				{ID: "startup", Title: "开机启动", Description: "登录 Windows 后自动启动", Keywords: []string{"启动", "startup", "自启"},
 					Build: func() { a.settingSwitch(a.preferences.Startup, "开机启动", a.updateStartup) }},
@@ -1010,6 +1013,31 @@ func shortcutEditButton(key string, recording bool) ui.Element {
 		ui.Text(label).Style(s.FontSize(design.FontKeycap), s.NoWrap(true), s.MaxLines(1))
 	})
 	return button
+}
+
+func (a *application) accentColorPicker() {
+	selected := ui.NewSignal(a.preferences.AccentColor)
+	ui.Row().Style(s.Gap(design.SpaceXS), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+		for _, choice := range config.AccentColors {
+			active := func() bool { return selected.Get() == choice.Value }
+			color, _ := s.ParseHex(choice.Value)
+			design.ColorSwatch("强调色："+choice.Label, color, active, 28, func() {
+				if selected.Peek() == choice.Value {
+					return
+				}
+				next := a.preferences
+				next.AccentColor = choice.Value
+				if err := config.Save(a.path, next); err != nil {
+					a.toastMessage, a.toastKind = "无法保存强调色："+err.Error(), "danger"
+					a.refreshSettingsView()
+					return
+				}
+				a.preferences = next
+				selected.Set(choice.Value)
+				design.SetAccent(choice.Value)
+			}).Tooltip(choice.Label)
+		}
+	})
 }
 
 func (a *application) limitSelect() {
