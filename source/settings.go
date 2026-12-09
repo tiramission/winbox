@@ -141,9 +141,10 @@ func (a *application) settingsSidebar() {
 		bar := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(design.SpaceS))
 		bar.Style(s.Padding(design.SpaceXL, design.SpaceL, design.SpaceM, design.SpaceL))
 		bar.Children(func() {
-			if icon := appIconBitmap(); icon != nil {
-				ui.Image(icon).Style(s.Width(20), s.Height(20), s.Radius(5))
-			}
+			ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true), s.Radius(5),
+				s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent)).Children(func() {
+				ui.Icon(icons.WinBoxMark()).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.AccentText))
+			})
 			ui.Text("WinBox").Style(s.FontSize(design.FontBody), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 		})
 		bar.DragWindow()
