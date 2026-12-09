@@ -433,6 +433,33 @@ func TestSettingsShortcutConflictVisibleInBothThemes(t *testing.T) {
 	}
 }
 
+func TestSettingsRecordsUnmodifiedFunctionKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	preferences, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preferences.Features[1].Enabled = false
+	app := application{path: path, preferences: preferences}
+	app.settingsState.Category = categoryHotkeys
+	tester := ui.NewTester(app.settingsView, 780, 660)
+	if err := tester.Click("修改快捷键，当前为 " + preferences.Features[1].Key); err != nil {
+		t.Fatal(err)
+	}
+	tester.Key(0, ui.KeyA)
+	if !tester.HasText("请按键…") {
+		t.Fatal("unmodified letter ended shortcut recording")
+	}
+	tester.Key(0, ui.KeyF3)
+	saved, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Features[1].Key != "F3" || saved.Features[1].Enabled || !tester.HasText("F3") {
+		t.Fatalf("function key was not saved and displayed: %+v", saved.Features[1])
+	}
+}
+
 func TestSettingSwitchCommitsPointerAndKeyboard(t *testing.T) {
 	on, updates := false, 0
 	tt := ui.NewTester(func() {

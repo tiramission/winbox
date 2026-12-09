@@ -34,7 +34,7 @@ var trayImage []byte
 //go:embed assets/icon.png
 var appIcon []byte
 
-const appVersion = "0.10.2"
+const appVersion = "0.10.3"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
@@ -393,9 +393,7 @@ func (a *application) trayTip() string {
 
 func (a *application) register(i int, key string) error {
 	return mygo.GlobalShortcut.Register(key, func() {
-		if a.recording != 0 && a.settings != nil && a.settings.IsFocused() {
-			a.recordShortcut(key)
-			a.refreshSettingsView()
+		if a.settings != nil && a.settings.IsFocused() && a.acceptRecordedShortcut(key) {
 			return
 		}
 		if i == 0 {
@@ -424,7 +422,12 @@ func (a *application) register(i int, key string) error {
 }
 
 func (a *application) registerCommandHotkey(id, key string) error {
-	return mygo.GlobalShortcut.Register(key, func() { a.executeCommandHotkey(id) })
+	return mygo.GlobalShortcut.Register(key, func() {
+		if a.settings != nil && a.settings.IsFocused() && a.acceptRecordedShortcut(key) {
+			return
+		}
+		a.executeCommandHotkey(id)
+	})
 }
 
 func (a *application) executeCommandHotkey(id string) {

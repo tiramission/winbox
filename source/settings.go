@@ -78,9 +78,12 @@ func (a *application) settingsView() {
 	c := ui.Current()
 
 	root := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), design.WindowBackground())
-	root.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind != ui.InputKeyDown || a.recording == 0 && a.recordingHotkey == "" {
-			return
+	root.OnKey(func(ev ui.KeyEvent) bool {
+		if a.recording == 0 && a.recordingHotkey == "" {
+			return false
+		}
+		if ev.Repeat {
+			return true
 		}
 		if ev.Key == ui.KeyEscape {
 			a.recording = 0
@@ -90,17 +93,13 @@ func (a *application) settingsView() {
 				a.editingNewHotkey = false
 			}
 			a.refreshSettingsView()
-			return
+			return true
 		}
 		key := shortcutText(ev.Key, ev.Mods)
-		if key == "" {
-			return
+		if key != "" {
+			a.acceptRecordedShortcut(key)
 		}
-		if a.recording != 0 {
-			a.recordShortcut(key)
-		} else {
-			a.recordCommandShortcut(key)
-		}
+		return true
 	})
 	root.Children(func() {
 		a.settingsSidebar()
@@ -499,6 +498,7 @@ func (a *application) commandHotkeyEditor(draft *config.CommandHotkey) {
 				shortcutEditButton(draft.Key, a.recordingHotkey == draft.ID).OnClick(func() {
 					a.recording = 0
 					a.recordingHotkey = draft.ID
+					a.refreshSettingsView()
 				})
 			})
 			if problem := a.commandProblems[draft.ID]; problem != "" {
@@ -1107,6 +1107,18 @@ func featureHint(index int) string {
 	return "按快捷键框选屏幕，复制或贴到窗口上方"
 }
 
+func (a *application) acceptRecordedShortcut(key string) bool {
+	if a.recording != 0 {
+		a.recordShortcut(key)
+		return true
+	}
+	if a.recordingHotkey != "" {
+		a.recordCommandShortcut(key)
+		return true
+	}
+	return false
+}
+
 func (a *application) recordShortcut(key string) {
 	i := a.recording - 1
 	a.recording = 0
@@ -1130,7 +1142,7 @@ func shortcutText(key ui.Key, mods ui.Modifiers) string {
 	if mods&ui.Super != 0 {
 		parts = append(parts, "Super")
 	}
-	if len(parts) == 0 {
+	if len(parts) == 0 && (key < ui.KeyF1 || key > ui.KeyF12) {
 		return ""
 	}
 	var name string
