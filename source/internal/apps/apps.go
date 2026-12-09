@@ -232,6 +232,10 @@ func Prepare(entries []Target) []Target {
 	return entries
 }
 
+// PinyinKeys returns the full pinyin and the pinyin initials of name, so
+// command aliases match the way app names do.
+func PinyinKeys(name string) (string, string) { return pinyinKeys(name) }
+
 func pinyinKeys(name string) (string, string) {
 	if !containsHan(name) {
 		return "", ""

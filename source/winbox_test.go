@@ -214,6 +214,152 @@ func TestLauncherEscClearsThenCloses(t *testing.T) {
 	}
 }
 
+func TestBuiltinAliasesMatchPinyinInitials(t *testing.T) {
+	for _, tc := range []struct {
+		query   string
+		aliases []commandAlias
+	}{
+		{"sz", winboxCommandAliases},
+		{"wjss", everythingCommandAliases},
+		{"gj", shutdownCommandAliases},
+		{"cq", restartCommandAliases},
+	} {
+		if !matchesAlias(tc.query, tc.aliases) {
+			t.Fatalf("%q does not match its builtin alias", tc.query)
+		}
+	}
+	if matchesAlias("zz", winboxCommandAliases) {
+		t.Fatal("an unrelated initials query matched a builtin alias")
+	}
+	preferences, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := launcher{preferences: &preferences}
+	for _, step := range []struct{ query, path string }{
+		{"sz", commandOpenSettings},
+		{"gj", commandShutdown},
+		{"cq", commandRestart},
+	} {
+		l.query = step.query
+		l.filter()
+		if len(l.results) == 0 || l.results[0].Path != step.path {
+			t.Fatalf("%q did not bring up %q: %+v", step.query, step.path, l.results)
+		}
+	}
+}
+
+func TestPowerCommandsRequireConfirmation(t *testing.T) {
+	preferences, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	executed := make(chan bool, 2)
+	original := runPowerAction
+	runPowerAction = func(restart bool) error {
+		executed <- restart
+		return nil
+	}
+	defer func() { runPowerAction = original }()
+	l := launcher{preferences: &preferences}
+	for _, step := range []struct {
+		query   string
+		path    string
+		restart bool
+	}{{"关机", commandShutdown, false}, {"重启", commandRestart, true}} {
+		l.query = step.query
+		l.filter()
+		if len(l.results) == 0 || l.results[0].Path != step.path {
+			t.Fatalf("no row for %q: %+v", step.query, l.results)
+		}
+		l.open(0, openDefault)
+		select {
+		case <-executed:
+			t.Fatalf("%q ran without a second confirmation", step.query)
+		default:
+		}
+		if l.pendingPower != step.path {
+			t.Fatalf("%q was not armed: %q", step.query, l.pendingPower)
+		}
+		l.open(0, openDefault)
+		select {
+		case restart := <-executed:
+			if restart != step.restart {
+				t.Fatalf("%q ran as restart=%v", step.query, restart)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("confirmed %q did not run", step.query)
+		}
+	}
+}
+
+func TestPowerCommandsFollowBuiltinSource(t *testing.T) {
+	preferences, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preferences.Search.Builtin = false
+	l := launcher{preferences: &preferences}
+	for _, query := range []string{"关机", "重启"} {
+		l.query = query
+		l.filter()
+		for _, result := range l.results {
+			if result.Kind == kindAction {
+				t.Fatalf("%q shows a power action while the builtin source is off", query)
+			}
+		}
+	}
+}
+
+func TestBuiltinOperationItemsListEveryCommand(t *testing.T) {
+	want := []string{"打开 WinBox 设置", "启动 / 停止 Everything", "关机", "重启"}
+	items := builtinOperationItems()
+	if len(items) != len(want) {
+		t.Fatalf("builtin operations = %d, want %d", len(items), len(want))
+	}
+	for i, label := range want {
+		if items[i].Label != label || items[i].Subtitle == "" {
+			t.Fatalf("builtin operation %d = %+v, want %q with its search words", i, items[i], label)
+		}
+	}
+	preferences, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := application{preferences: preferences}
+	app.settingsState.Category = categoryLauncher
+	tester := ui.NewTester(app.settingsView, 780, 660)
+	tester.Frame()
+	if _, ok := tester.Find("查看全部内置操作"); !ok {
+		t.Fatal("the builtin source row has no information button")
+	}
+}
+
+func TestBuiltinCommandsFollowSearchSourceToggle(t *testing.T) {
+	preferences, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled := launcher{preferences: &preferences}
+	enabled.query = "winbox"
+	enabled.filter()
+	if len(enabled.results) == 0 || enabled.results[0].Path != commandOpenSettings {
+		t.Fatalf("builtin WinBox action missing: %+v", enabled.results)
+	}
+	off := preferences
+	off.Search.Builtin = false
+	disabled := launcher{preferences: &off}
+	for _, query := range []string{"winbox", "设置", "es"} {
+		disabled.query = query
+		disabled.filter()
+		for _, result := range disabled.results {
+			if result.Kind == kindAction {
+				t.Fatalf("%q still shows a builtin action while the source is off: %+v", query, result)
+			}
+		}
+	}
+}
+
 func TestLauncherShowsClosedSourcesState(t *testing.T) {
 	prefs := config.Preferences{Search: config.SearchOptions{Limit: 8}}
 	l := launcher{preferences: &prefs}

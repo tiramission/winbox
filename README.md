@@ -25,6 +25,7 @@ WinBox 常驻托盘，左键单击托盘图标打开设置，右键菜单提供�
 ### 文件搜索
 
 - 可选搜索源，默认关闭。在设置中下载 WinBox 专用的便携 Everything 与 ES 命令行。
+- 快速运行的内置操作（`winbox`、`设置`、`everything`、`es`、`关机`、`重启`）作为一个搜索源，可在设置中关闭，中文触发词支持拼音首字母（`sz`、`wjss`、`gj`、`cq`）。
 - Everything 由一次 UAC 请求拉起，随 WinBox 退出而停止，不显示自己的托盘图标。
 - `Enter` 打开，`Shift+Enter` 在资源管理器中定位，`Ctrl+Enter` 复制完整路径。
 - 输入 `everything` 或 `es` 可直接启停，未安装时先自动下载。

@@ -779,6 +779,21 @@ func (a *application) settingsCategories() []settingsCategory {
 					Build: func() { a.featureSwitch(0) }},
 			}},
 			{ID: "sources", Title: "搜索源", Items: []settingsItem{
+				{ID: "builtin", Title: "内置操作", Description: "输入 winbox、设置、everything 或 es 时的快捷操作", Keywords: []string{"搜索源", "内置", "操作", "winbox", "设置", "everything", "es"}, Leading: settingLeadingIcon(icons.Zap),
+					Build: func() {
+						ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(design.SpaceXS)).Children(func() {
+							design.IconButton(icons.Info(), "查看全部内置操作", design.IconButtonCompact).OnClick(func() {
+								if a.settings != nil {
+									mygo.NewMenu(builtinOperationItems()).Popup(a.settings)
+								}
+							})
+							a.settingSwitch(a.preferences.Search.Builtin, "内置操作", func(v bool) {
+								next := a.preferences
+								next.Search.Builtin = v
+								a.applySearch(next)
+							})
+						})
+					}},
 				{ID: "start-menu", Title: "开始菜单应用", Description: "开始菜单里的 .lnk 快捷方式", Keywords: []string{"搜索源", "开始菜单", "应用", "start"}, Leading: settingLeadingIcon(icons.PanelsTopLeft),
 					Build: func() {
 						a.settingSwitch(a.preferences.Search.StartMenu, "开始菜单应用", func(v bool) {

@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/tiramission/winbox/source/internal/icons"
 
+	"github.com/tiramission/winbox/source/internal/apps"
 	"github.com/tiramission/winbox/source/internal/config"
 	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/everything"
@@ -79,6 +80,7 @@ type launcher struct {
 	commandChecked time.Time
 	commandBusy    bool
 	commandNote    string
+	pendingPower   string
 	commandPhase   commandPhase
 }
 
@@ -237,7 +239,7 @@ func (l *launcher) toggle() {
 		}
 		l.createWindow()
 	}
-	l.query, l.problem = "", ""
+	l.query, l.problem, l.pendingPower = "", "", ""
 	l.queryInput.Set("")
 	l.files, l.fileQuery = nil, ""
 	l.commandChecked = time.Time{}
@@ -352,11 +354,16 @@ func (l *launcher) applyFilter() {
 		if direct, ok := directTarget(l.query); ok && (direct.Kind != kindURL || options.URL) && (direct.Kind != kindPath || options.Path) {
 			results = append([]target{direct}, results...)
 		}
-		if command, ok := l.everythingCommand(); ok {
-			results = append([]target{command}, results...)
-		}
-		if command, ok := l.winboxCommand(); ok {
-			results = append([]target{command}, results...)
+		if options.Builtin {
+			if command, ok := l.everythingCommand(); ok {
+				results = append([]target{command}, results...)
+			}
+			if command, ok := l.winboxCommand(); ok {
+				results = append([]target{command}, results...)
+			}
+			if command, ok := l.powerCommand(); ok {
+				results = append([]target{command}, results...)
+			}
 		}
 	}
 	if len(results) > options.Limit {
@@ -452,19 +459,32 @@ func fileTarget(path string, dir bool) target {
 // The minimum keeps a two-letter query such as "es" from matching rows that
 // merely contain those letters.
 type commandAlias struct {
-	text string
-	min  int
+	text     string
+	min      int
+	initials []string
 }
 
 var everythingCommandAliases = []commandAlias{
-	{"everything", 2},
-	{"es", 2},
-	{"文件搜索", 3},
+	commandAliasFor("everything", 2),
+	commandAliasFor("es", 2),
+	commandAliasFor("文件搜索", 3),
 }
 
 var winboxCommandAliases = []commandAlias{
-	{"winbox", 2},
-	{"设置", 1},
+	commandAliasFor("winbox", 2),
+	commandAliasFor("设置", 1),
+}
+
+// commandAliasFor builds an alias with the pinyin initials its Chinese text
+// matches, so sz brings up 设置 just as 设 does.
+func commandAliasFor(text string, min int, extra ...string) commandAlias {
+	_, initials := apps.PinyinKeys(text)
+	candidates := make([]string, 0, len(extra)+1)
+	if initials != "" {
+		candidates = append(candidates, initials)
+	}
+	candidates = append(candidates, extra...)
+	return commandAlias{text: text, min: min, initials: candidates}
 }
 
 func matchesAlias(query string, aliases []commandAlias) bool {
@@ -476,6 +496,14 @@ func matchesAlias(query string, aliases []commandAlias) bool {
 	for _, alias := range aliases {
 		if length >= alias.min && strings.HasPrefix(alias.text, q) {
 			return true
+		}
+		// Two letters are enough for initials, which never type a word.
+		if length >= 2 {
+			for _, initials := range alias.initials {
+				if strings.HasPrefix(initials, q) {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -491,6 +519,13 @@ func matchesEverythingCommand(query string) bool {
 // keeps the footer free of a separate button.
 const commandOpenSettings = "winbox:settings"
 
+// commandShutdown and commandRestart are the power rows. Each is armed by one
+// Enter and runs on the next, so a stray key does not power off the machine.
+const (
+	commandShutdown = "winbox:shutdown"
+	commandRestart  = "winbox:restart"
+)
+
 // winboxCommand opens WinBox settings from the result list.
 func (l *launcher) winboxCommand() (target, bool) {
 	if !matchesAlias(l.query, winboxCommandAliases) {
@@ -503,6 +538,54 @@ func (l *launcher) winboxCommand() (target, bool) {
 		Source:     sourceCommand,
 		DetailPath: "搜索源、快捷键、文件搜索等都在设置里",
 	}, true
+}
+
+// builtinOperationItems lists every builtin operation and the words that
+// bring it up, for the settings row's information button.
+func builtinOperationItems() []*mygo.MenuItem {
+	lines := []struct{ label, keys string }{
+		{"打开 WinBox 设置", "输入 winbox 或 设置"},
+		{"启动 / 停止 Everything", "输入 everything、es 或 文件搜索"},
+		{"关机", "输入 关机 或 shutdown，按两次 Enter 确认"},
+		{"重启", "输入 重启 或 restart，按两次 Enter 确认"},
+	}
+	items := make([]*mygo.MenuItem, 0, len(lines))
+	for _, line := range lines {
+		items = append(items, &mygo.MenuItem{Label: line.label, Subtitle: line.keys})
+	}
+	return items
+}
+
+var shutdownCommandAliases = []commandAlias{
+	commandAliasFor("关机", 2),
+	commandAliasFor("关闭计算机", 4),
+	commandAliasFor("shutdown", 6),
+}
+
+var restartCommandAliases = []commandAlias{
+	// 重 reads chong here, so cq brings up 重启 although the pinyin library
+	// defaults to zhong.
+	commandAliasFor("重启", 2, "cq"),
+	commandAliasFor("重新启动", 4, "cxqd"),
+	commandAliasFor("restart", 6),
+}
+
+// powerCommand offers to shut down or restart Windows. Its label asks for a
+// second Enter before anything happens.
+func (l *launcher) powerCommand() (target, bool) {
+	path, name, detail := "", "", ""
+	switch {
+	case matchesAlias(l.query, shutdownCommandAliases):
+		path, name, detail = commandShutdown, "关机", "按 Enter 确认关机；Esc 取消"
+	case matchesAlias(l.query, restartCommandAliases):
+		path, name, detail = commandRestart, "重启", "按 Enter 确认重启；Esc 取消"
+	default:
+		return target{}, false
+	}
+	if l.pendingPower == path {
+		name = "再按 Enter 确认" + name
+	}
+	return target{Name: name, Path: path, Kind: kindAction, Source: sourceCommand, DetailPath: detail}, true
 }
 
 func (l *launcher) everythingCommand() (target, bool) {
@@ -580,6 +663,41 @@ func (l *launcher) refreshCommandRow() {
 // runEverythingCommand downloads what is missing, then starts the helper, or
 // stops the running instance. The launcher stays open so the row can turn into
 // the opposite step.
+// runPowerAction shuts down or restarts Windows; tests replace it.
+var runPowerAction = func(restart bool) error {
+	flag := "/s"
+	if restart {
+		flag = "/r"
+	}
+	process := exec.Command("shutdown.exe", flag, "/t", "0")
+	process.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	return process.Run()
+}
+
+func (l *launcher) runPowerCommand(item target) {
+	if l.pendingPower != item.Path {
+		l.pendingPower = item.Path
+		l.refreshCommandRow()
+		return
+	}
+	l.pendingPower = ""
+	restart := item.Path == commandRestart
+	if l.window != nil {
+		l.window.Hide()
+	}
+	go func() {
+		if err := runPowerAction(restart); err != nil {
+			mygo.RunOnMain(func() {
+				l.problem = "无法执行：" + err.Error()
+				if l.window != nil {
+					l.window.Show()
+				}
+				l.refreshCommandRow()
+			})
+		}
+	}()
+}
+
 func (l *launcher) runEverythingCommand() {
 	if l.fileSearch == nil || l.commandBusy || l.commandPhase != commandIdle {
 		return
@@ -759,11 +877,18 @@ func (l *launcher) open(index int, mode openMode) {
 		return
 	}
 	item := l.results[index]
+	if item.Path != l.pendingPower {
+		l.pendingPower = ""
+	}
 	if item.Kind == kindAction {
 		// An action keeps the window open, so its label can turn into the
 		// opposite step once it finishes.
-		if item.Path == commandOpenSettings {
+		switch item.Path {
+		case commandOpenSettings:
 			l.openSettings()
+			return
+		case commandShutdown, commandRestart:
+			l.runPowerCommand(item)
 			return
 		}
 		l.runEverythingCommand()
@@ -1003,7 +1128,7 @@ func (l *launcher) view() {
 			input.Element.Ref(&l.input).AutoFocus().Label("快速运行搜索").Style(s.Width(s.Fill))
 			input.OnChange(func() {
 				l.query = l.queryInput.Peek()
-				l.problem = ""
+				l.problem, l.pendingPower = "", ""
 				l.filter()
 				l.fit()
 				l.refreshView()
@@ -1172,7 +1297,7 @@ func (l *launcher) emptyState() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
 			ui.Icon(icons.SearchX).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
 			ui.Text("所有搜索源已关闭").Style(s.FontSize(design.FontBody))
-			ui.Text("在设置里重新打开开始菜单、打包应用、网址或路径").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+			ui.Text("在设置里重新打开内置操作、开始菜单、打包应用、网址或路径").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 		})
 		return
 	}

@@ -89,6 +89,7 @@ func NormalizeCommandHotkeys(hotkeys []CommandHotkey) []CommandHotkey {
 // SearchOptions picks which launcher sources are indexed and how many results
 // the window shows.
 type SearchOptions struct {
+	Builtin   bool `json:"builtin"`
 	StartMenu bool `json:"startMenu"`
 	Desktop   bool `json:"desktop"`
 	UWP       bool `json:"uwp"`
@@ -99,7 +100,7 @@ type SearchOptions struct {
 }
 
 // DefaultSearch enables the default sources and shows eight results.
-var DefaultSearch = SearchOptions{StartMenu: true, UWP: true, URL: true, Path: true, History: true, Limit: 8}
+var DefaultSearch = SearchOptions{Builtin: true, StartMenu: true, UWP: true, URL: true, Path: true, History: true, Limit: 8}
 
 // LimitChoices are the result counts the settings offer.
 var LimitChoices = []int{5, 8, 12}
@@ -219,7 +220,7 @@ func (p *Preferences) NormalizeEverything() {
 // SearchEnabled reports whether at least one launcher source is on.
 func (p Preferences) SearchEnabled() bool {
 	s := p.Search
-	return s.StartMenu || s.Desktop || s.UWP || s.URL || s.Path
+	return s.Builtin || s.StartMenu || s.Desktop || s.UWP || s.URL || s.Path
 }
 
 // Save writes preferences atomically, replacing the previous file.
