@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -82,4 +84,45 @@ func (c *capture) requestReselect(s *selection) {
 		return
 	}
 	s.confirmReselect.Set(true)
+}
+
+func cropFrames(region image.Rectangle, frames []screenFrame) *image.RGBA {
+	result := image.NewRGBA(image.Rectangle{Max: region.Size()})
+	for _, f := range frames {
+		source := region.Intersect(f.bounds)
+		if !source.Empty() {
+			draw.Draw(result, source.Sub(region.Min), f.pixels, source.Min, draw.Src)
+		}
+	}
+	return result
+}
+
+func (c *capture) finishCapture(s *selection) {
+	if c.active != s || s.delay != nil || s.dialogOpen {
+		return
+	}
+	if s.region.Empty() || s.dragging && !s.adjusting {
+		c.closeSelection()
+		return
+	}
+	c.copy(s)
+}
+
+func (c *capture) copy(s *selection) {
+	if c.active != s || s.delay != nil || s.dialogOpen || s.region.Empty() {
+		return
+	}
+	c.commitText(s)
+	var data bytes.Buffer
+	err := png.Encode(&data, s.outputImage())
+	if err == nil {
+		err = mygo.Clipboard.WriteImage(data.Bytes())
+	}
+	if err != nil {
+		s.problem = "复制失败，请重试。"
+		c.positionToolbar(s)
+		s.toolbarChanges.Update(func(n uint64) uint64 { return n + 1 })
+		return
+	}
+	c.closeSelection()
 }

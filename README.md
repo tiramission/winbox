@@ -107,9 +107,9 @@ go tool mygo build -platform windows/amd64
 ## 项目结构
 
 - `source/main.go`：托盘、生命周期与启动参数（`--settings`、`--quick`、`--capture`）。
-- `source/launcher.go`：快速运行窗口与搜索交互。
-- `source/capture.go`、`capture_modes.go`、`capture_annotate.go`：截图模式、选区、标注与贴图。
-- `source/settings*.go`：设置各页面。
+- `source/launcher.go` 管理快速运行窗口与结果打开，`source/launcher_search.go` 管理索引和查询，`source/launcher_commands.go` 处理内置操作，`source/launcher_view.go` 绘制搜索界面。
+- `source/capture.go` 管理截图会话和选区，`source/capture_modes.go` 负责模式选择，`source/capture_toolbar.go` 负责选区工具栏，`source/capture_annotate.go` 管理标注，`source/capture_output.go` 负责复制与保存，`source/capture_pins.go` 管理贴图窗口。
+- `source/settings.go` 管理设置窗口及公共布局，`source/settings_catalog.go` 定义设置项与搜索，`source/settings_hotkeys.go` 处理快捷键编辑和注册，其余 `source/settings*.go` 按页面组织。
 - `source/update.go`、`guide.go`：更新窗口与首次启动引导。
 - `source/internal/apps`：开始菜单、桌面快捷方式与打包应用索引。
 - `source/internal/everything`：便携 Everything 的下载校验、ES 查询与提权宿主。
