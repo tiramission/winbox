@@ -245,7 +245,7 @@ func TestPreferencesOverwriteAndReload(t *testing.T) {
 	}
 }
 
-func TestBuiltInHotkeysAddedToExistingPreferences(t *testing.T) {
+func TestCloseWindowHotkeyAddedToExistingPreferences(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(path, []byte(`{"commandHotkeys":[{"id":"windows-terminal","key":"Ctrl+Alt+T","enabled":false}]}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -255,10 +255,9 @@ func TestBuiltInHotkeysAddedToExistingPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := prefs.CommandHotkeys
-	if len(entries) != 4 || entries[0].Key != "Ctrl+Alt+T" || entries[0].Enabled ||
+	if len(entries) != 3 || entries[0].Key != "Ctrl+Alt+T" || entries[0].Enabled ||
 		entries[1].ID != config.CloseWindowHotkeyID || entries[1].Key != "Alt+Q" || !entries[1].Enabled ||
-		entries[2].ID != config.PinImageHotkeyID || entries[2].Key != "F2" || !entries[2].Enabled ||
-		entries[3].ID != config.WindowsSearchHotkeyID || entries[3].Key != "Ctrl+Space" || !entries[3].Enabled {
+		entries[2].ID != config.PinImageHotkeyID || entries[2].Key != "F2" || !entries[2].Enabled {
 		t.Fatalf("upgraded shortcuts: %+v", entries)
 	}
 }

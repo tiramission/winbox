@@ -242,56 +242,6 @@ func TestNativeCloseWindowHotkey(t *testing.T) {
 	t.Fatal("shortcut hint did not close after fading out")
 }
 
-func TestNativeWindowsSearchHotkey(t *testing.T) {
-	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" {
-		t.Skip("requires WINBOX_NATIVE_SMOKE=1 in a desktop session")
-	}
-	const shortcut = "Ctrl+Space"
-	app := &application{preferences: config.Preferences{
-		CommandHotkeys:    config.DefaultCommandHotkeys(),
-		HideShortcutHints: true,
-	}}
-	var registerErr error
-	mygo.RunOnMain(func() {
-		registerErr = app.registerCommandHotkey(config.WindowsSearchHotkeyID, shortcut)
-	})
-	if registerErr != nil {
-		t.Fatal(registerErr)
-	}
-	defer mygo.RunOnMain(func() { mygo.GlobalShortcut.Unregister(shortcut) })
-	user32 := windows.NewLazySystemDLL("user32.dll")
-	keyboardEvent := user32.NewProc("keybd_event")
-	foregroundBefore := winapi.ForegroundWindow()
-	const control, space, escape, keyUp = 0x11, 0x20, 0x1B, 2
-	keyboardEvent.Call(control, 0, 0, 0)
-	keyboardEvent.Call(space, 0, 0, 0)
-	keyboardEvent.Call(space, 0, keyUp, 0)
-	keyboardEvent.Call(control, 0, keyUp, 0)
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		foreground := winapi.ForegroundWindow()
-		if foreground != 0 && foreground != foregroundBefore {
-			var pid uint32
-			if _, err := windows.GetWindowThreadProcessId(windows.HWND(foreground), &pid); err == nil {
-				process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-				if err == nil {
-					var path [1024]uint16
-					size := uint32(len(path))
-					err = windows.QueryFullProcessImageName(process, 0, &path[0], &size)
-					windows.CloseHandle(process)
-					if err == nil && filepath.Base(windows.UTF16ToString(path[:size])) == "SearchHost.exe" {
-						keyboardEvent.Call(escape, 0, 0, 0)
-						keyboardEvent.Call(escape, 0, keyUp, 0)
-						return
-					}
-				}
-			}
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatal("Ctrl+Space did not bring Windows Search to the foreground")
-}
-
 func TestNativeHotkeyConflictPreservesOriginal(t *testing.T) {
 	if os.Getenv("WINBOX_NATIVE_SMOKE") != "1" {
 		t.Skip("requires WINBOX_NATIVE_SMOKE=1 in a desktop session")

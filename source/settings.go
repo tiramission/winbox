@@ -435,9 +435,6 @@ func (a *application) commandHotkeyRow(entry config.CommandHotkey) {
 	switch entry.ID {
 	case config.WindowsTerminalHotkeyID:
 		icon = icons.Terminal
-	case config.WindowsSearchHotkeyID:
-		icon = icons.Search
-		detail = "打开 Windows 任务栏搜索面板"
 	case config.CloseWindowHotkeyID:
 		icon = icons.X
 		detail = "向当前前台窗口发送关闭请求"

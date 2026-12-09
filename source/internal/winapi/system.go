@@ -21,10 +21,6 @@ var getClassName = user32.NewProc("GetClassNameW")
 
 func ForegroundWindow() uintptr { value, _, _ := getForegroundWindow.Call(); return value }
 
-func OpenWindowsSearch() error {
-	return windows.ShellExecute(0, nil, windows.StringToUTF16Ptr("ms-search:"), nil, nil, windows.SW_SHOWNORMAL)
-}
-
 func CloseForegroundWindow() {
 	hwnd := ForegroundWindow()
 	shell, _, _ := getShellWindow.Call()

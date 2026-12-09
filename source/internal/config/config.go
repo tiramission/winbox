@@ -45,10 +45,9 @@ type Feature struct {
 const WindowsTerminalHotkeyID = "windows-terminal"
 const CloseWindowHotkeyID = "close-window"
 const PinImageHotkeyID = "pin-image"
-const WindowsSearchHotkeyID = "windows-search"
 
 func IsNativeCommandHotkey(id string) bool {
-	return id == CloseWindowHotkeyID || id == PinImageHotkeyID || id == WindowsSearchHotkeyID
+	return id == CloseWindowHotkeyID || id == PinImageHotkeyID
 }
 
 // CommandHotkey launches a configured program or shell command globally.
@@ -69,8 +68,6 @@ func DefaultCommandHotkeys() []CommandHotkey {
 		ID: CloseWindowHotkeyID, Name: "关闭当前窗口", Key: "Alt+Q", Enabled: true,
 	}, {
 		ID: PinImageHotkeyID, Name: "贴图", Key: "F2", Enabled: true,
-	}, {
-		ID: WindowsSearchHotkeyID, Name: "打开 Windows 搜索", Key: "Ctrl+Space", Enabled: true,
 	}}
 }
 
