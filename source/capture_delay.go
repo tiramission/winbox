@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/tiramission/winbox/source/internal/design"
+	"github.com/tiramission/winbox/source/internal/icons"
 	"github.com/tiramission/winbox/source/internal/winapi"
 )
 
@@ -42,7 +43,7 @@ func (c *capture) startDelay(s *selection, seconds int) {
 	delay.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: "延时截图", Width: width, Height: height, Frameless: true, Hidden: true,
 		Transparent: true, AlwaysOnTop: true, SkipTaskbar: true,
-		Content: design.View(func() {
+		Content: design.FloatingView(func() {
 			ui.Current().Root().Style(style.Background(style.Transparent))
 			ui.Shortcut(0, ui.KeyEscape, func() { c.cancelDelay(s) })
 			for _, option := range []struct {
@@ -57,8 +58,11 @@ func (c *capture) startDelay(s *selection, seconds int) {
 				if s.windowTarget != 0 {
 					name = "当前窗口"
 				}
-				ui.Text(func() string { return fmt.Sprintf("%d 秒后重新捕获%s", delay.remaining.Get(), name) }).
-					Style(style.FontSize(design.FontBody), style.FontWeight(style.Semibold))
+				ui.Row().Style(style.Align(style.Center), style.Gap(design.SpaceS)).Children(func() {
+					ui.Icon(icons.Timer()).Style(style.Width(16), style.Height(16), style.TextColor(style.Palette.Accent))
+					ui.Text(func() string { return fmt.Sprintf("%d 秒后重新捕获%s", delay.remaining.Get(), name) }).
+						Style(style.FontSize(design.FontBody), style.FontWeight(style.Semibold))
+				})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(4)).Children(func() {
 					for _, duration := range []int{1, 3, 5} {
 						design.Button(fmt.Sprintf("%d 秒", duration), design.ButtonGhost).

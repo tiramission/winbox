@@ -1056,12 +1056,17 @@ func (l *launcher) view() {
 							row.Style(s.Hover(s.Background(s.Palette.Text.Alpha(0.05))))
 						}
 						row.Children(func() {
+							if i == l.selected {
+								design.SelectionMark()
+							}
 							tile := ui.Box().Style(s.Width(26), s.Height(26), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
 							switch {
 							case item.Kind == kindAction && l.commandPhase != commandIdle:
 								tile.Style(s.Background(s.Palette.Accent.Alpha(0.10)))
 							case item.Kind == kindAction && l.commandRunning:
 								tile.Style(s.Background(s.Palette.Success.Alpha(0.12)))
+							case i == l.selected:
+								tile.Style(s.Background(s.Palette.Accent.Alpha(0.14)))
 							default:
 								tile.Style(s.Background(s.Palette.Text.Alpha(0.06)))
 							}
@@ -1092,6 +1097,7 @@ func (l *launcher) view() {
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Height(launcherFooter), s.Gap(design.SpaceL), s.Align(s.Center)).Children(func() {
 				ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Palette.Accent))
 					ui.Text("WinBox").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 					if l.preferences.Everything.Enabled {
 						l.everythingStatus()

@@ -27,7 +27,7 @@ func (c *capture) showCaptureModes(s *selection, monitor image.Rectangle) {
 	s.modeBar = mygo.NewWindow(mygo.WindowOptions{
 		Title: "截图模式", Width: width, Height: height, Hidden: true, Frameless: true,
 		AlwaysOnTop: true, SkipTaskbar: true, Transparent: true,
-		Content: design.View(func() {
+		Content: design.FloatingView(func() {
 			ui.Current().Root().Style(style.Background(style.Transparent))
 			surface := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center))
 			surface.OnHover(func(over bool) {
@@ -199,7 +199,7 @@ func captureModeButton(icon *ui.SVG, label string, selected, disabled func() boo
 		text := ui.Text(label).Style(style.FontSize(design.FontButton), style.TextColor(style.Palette.TextMuted),
 			style.NoWrap(true), style.MaxLines(1))
 		if selected != nil {
-			glyph.Style(style.When(selected, style.TextColor(style.Palette.Text)))
+			glyph.Style(style.When(selected, style.TextColor(style.Palette.Accent)))
 			text.Style(style.When(selected, style.TextColor(style.Palette.Text), style.FontWeight(style.Semibold)))
 		}
 	})

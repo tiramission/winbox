@@ -209,16 +209,22 @@ func (a *application) settingsContent() {
 	query := strings.TrimSpace(a.settingsState.Query.Peek())
 	selected := a.settingsCategory(categories)
 	title := "搜索结果"
+	icon := icons.Search()
 	if query == "" {
 		for _, category := range categories {
 			if category.ID == selected {
 				title = category.Title
+				icon = category.Icon
 			}
 		}
 	}
 	header := ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Height(56), s.Align(s.Center), s.Gap(design.SpaceS))
 	header.Style(s.Padding(0, design.SpaceL, 0, design.SpaceXL))
 	header.Children(func() {
+		ui.Box().Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Radius(design.RadiusCard),
+			s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent.Alpha(0.13))).Children(func() {
+			ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.Accent))
+		})
 		ui.Text(title).Style(s.FontSize(design.FontTitle), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 		ui.Spacer()
 		design.IconButton(icons.X(), "关闭设置", design.IconButtonCompact).OnClick(func() { a.settings.Close() })

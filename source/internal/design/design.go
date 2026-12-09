@@ -63,17 +63,31 @@ func Accent() s.Color {
 }
 
 func View(content func()) *ui.Content {
+	return themedView(content, false)
+}
+
+func FloatingView(content func()) *ui.Content {
+	return themedView(content, true)
+}
+
+func themedView(content func(), floating bool) *ui.Content {
 	return ui.View(func() {
 		ctx := ui.Current()
 		ui.Effect(func() {
 			color := accentColor.Get()
-			if !color.IsSet() {
+			if !color.IsSet() && !floating {
 				ctx.SetThemes(nil, nil)
 				return
 			}
 			prefs := ctx.Preferences()
-			prefs.Accent = color
-			ctx.SetThemes(ui.LightTheme().WithPreferences(prefs), ui.DarkTheme().WithPreferences(prefs))
+			if color.IsSet() {
+				prefs.Accent = color
+			}
+			light, dark := ui.LightTheme().WithPreferences(prefs), ui.DarkTheme().WithPreferences(prefs)
+			if floating {
+				light.InactiveAccent, dark.InactiveAccent = s.Color{}, s.Color{}
+			}
+			ctx.SetThemes(light, dark)
 		})
 		content()
 	})

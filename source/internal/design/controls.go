@@ -93,12 +93,23 @@ func SidebarItem(label string, icon *ui.SVG, selected bool) ui.Element {
 	button := Button("", ButtonGhost).Label(label).
 		Style(style.Width(style.Fill), style.Justify(style.Start), style.Padding(7, 9), style.Gap(8))
 	if selected {
-		button.Style(style.Background(style.Palette.Accent.Alpha(.12)), style.TextColor(style.Palette.Accent))
+		button.Style(style.Background(style.Palette.Accent.Alpha(.13)),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(.19))))
 	}
 	return button.Children(func() {
-		ui.Icon(icon).Style(style.Width(16), style.Height(16))
-		ui.Text(label)
+		glyph := ui.Icon(icon).Style(style.Width(16), style.Height(16))
+		text := ui.Text(label)
+		if selected {
+			SelectionMark()
+			glyph.Style(style.TextColor(style.Palette.Accent))
+			text.Style(style.FontWeight(style.Semibold))
+		}
 	})
+}
+
+func SelectionMark() {
+	ui.Box().Style(style.Position(style.Absolute), style.Left(1), style.Top(7), style.Bottom(7),
+		style.Width(3), style.Radius(2), style.Background(style.Palette.Accent))
 }
 
 func Badge(label string, color style.Color) ui.Element {
