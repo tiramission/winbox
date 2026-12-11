@@ -11,6 +11,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const userDataFolder = "WinBox"
+
 type setupRequest struct {
 	uninstall bool
 	backend   string
@@ -52,7 +54,7 @@ func removeUserData(configDirectory string) error {
 		return err
 	}
 	defer root.Close()
-	info, err := root.Lstat("WinBox")
+	info, err := root.Lstat(userDataFolder)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -62,7 +64,7 @@ func removeUserData(configDirectory string) error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("用户数据路径不是普通目录")
 	}
-	return root.RemoveAll("WinBox")
+	return root.RemoveAll(userDataFolder)
 }
 
 func (request setupRequest) run(desktop bool) error {

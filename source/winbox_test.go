@@ -516,6 +516,15 @@ func TestGeneralSettingsListsAllFeatureShortcuts(t *testing.T) {
 	}
 }
 
+func TestAboutShowsUninstallEntry(t *testing.T) {
+	app := application{}
+	app.settingsState.Category = categoryAbout
+	tester := ui.NewTester(app.settingsView, 780, 660)
+	if !tester.HasText("卸载 WinBox") || !tester.HasText("当前运行位置没有可用的 WinBox 卸载程序。") {
+		t.Fatal("about page does not explain uninstall availability for the portable build")
+	}
+}
+
 func TestSettingsPagesRenderInBothThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))

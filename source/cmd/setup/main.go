@@ -24,7 +24,7 @@ const (
 const (
 	setupWidth           = 540
 	setupInstallHeight   = 360
-	setupUninstallHeight = 386
+	setupUninstallHeight = 420
 )
 
 func main() {
@@ -39,7 +39,7 @@ func run() int {
 	}
 	configDirectory, err := os.UserConfigDir()
 	if err == nil {
-		if preferences, err := config.Load(filepath.Join(configDirectory, "WinBox", "settings.json")); err == nil {
+		if preferences, err := config.Load(filepath.Join(configDirectory, userDataFolder, "settings.json")); err == nil {
 			design.SetAccent(preferences.AccentColor)
 		}
 	}

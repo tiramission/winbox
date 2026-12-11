@@ -250,6 +250,7 @@ func (a *application) settingsCategories() []settingsCategory {
 					Build: func() {
 						a.settingSwitch(a.preferences.AutoUpdate, "自动检查更新", a.updateAutoUpdate)
 					}},
+				{ID: "uninstall", Title: "卸载 WinBox", Keywords: []string{"卸载", "移除", "清除数据", "uninstall"}, Content: a.settingsUninstallRow},
 			}},
 		}},
 	}

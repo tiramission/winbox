@@ -16,6 +16,23 @@ func TestUninstallDataOptionStartsUnchecked(t *testing.T) {
 	tester := ui.NewTester(func() {
 		setupView(func() *mygo.Window { return nil }, request, "卸载", configDirectory, phase)
 	}, setupWidth, setupUninstallHeight)
+	for _, text := range []string{"安装路径", request.directory, "数据路径", filepath.Join(configDirectory, "WinBox")} {
+		if !tester.HasText(text) {
+			t.Errorf("uninstall view does not show %q", text)
+		}
+	}
+	for _, path := range []string{request.directory, filepath.Join(configDirectory, "WinBox")} {
+		bounds, found := tester.Find(path)
+		if !found {
+			t.Fatalf("path not found: %q", path)
+		}
+		tester.ClickAt(ui.Point{X: bounds.X + 12, Y: bounds.Y + 12})
+		tester.Key(ui.Ctrl, ui.KeyA)
+		tester.Key(ui.Ctrl, ui.KeyC)
+		if copied := tester.Clipboard(); copied != path {
+			t.Errorf("copied %q, want %q", copied, path)
+		}
+	}
 	if _, found := tester.Find("卸载并清除数据"); found {
 		t.Fatal("cleaning data is selected by default")
 	}

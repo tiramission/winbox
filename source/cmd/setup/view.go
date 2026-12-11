@@ -101,7 +101,7 @@ func setupView(window func() *mygo.Window, request setupRequest, action, configD
 						setupResult(action+"完成", description, current == setupPartial)
 					default:
 						if request.uninstall {
-							setupUninstallOptions(request.directory, filepath.IsAbs(configDirectory), clearData)
+							setupUninstallOptions(request.directory, configDirectory, clearData)
 						} else {
 							design.Card("安装选项", "", func() {
 								ui.Text("安装位置").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
@@ -169,17 +169,35 @@ func setupHeader(action string, phase *ui.Signal[setupPhase], closeWindow func()
 	header.DragWindow()
 }
 
-func setupUninstallOptions(directory string, canClear bool, clearData *ui.Signal[bool]) {
-	design.Card("移除 WinBox", "将移除程序、开始菜单和桌面快捷方式。", func() {
-		ui.Text(directory).Style(s.FontSize(design.FontHint), s.NoWrap(false), s.TextColor(s.Palette.TextMuted))
+func setupUninstallOptions(directory, configDirectory string, clearData *ui.Signal[bool]) {
+	design.Card("卸载范围", "", func() {
+		setupPath("安装路径", directory)
+		ui.Text("程序、开始菜单和桌面快捷方式将一并移除。").
+			Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
-		ui.Checkbox(clearData, "同时清除用户数据").Disabled(!canClear)
-		description := "删除 %AppData%\\WinBox 中的设置、使用记录和 Everything 数据。"
-		if !canClear {
-			description = "无法定位用户数据目录，本次卸载将保留用户数据。"
+		if !filepath.IsAbs(configDirectory) {
+			setupPath("数据路径", "无法定位用户数据目录")
+			ui.Checkbox(clearData, "同时清除用户数据").Disabled(true)
+			return
 		}
-		ui.Text(description).Style(s.FontSize(design.FontHint), s.NoWrap(false), s.TextColor(s.Palette.TextMuted),
+		setupPath("数据路径", filepath.Join(configDirectory, userDataFolder))
+		ui.Checkbox(clearData, "同时清除用户数据")
+		ui.Text(func() string {
+			if clearData.Get() {
+				return "卸载成功后，将删除该目录中的设置、使用记录和 Everything 数据。"
+			}
+			return "默认保留此目录，其中包含设置、使用记录和 Everything 数据。"
+		}).Style(s.FontSize(design.FontHint), s.NoWrap(false), s.TextColor(s.Palette.TextMuted),
 			s.When(clearData.Get, s.TextColor(s.Palette.Danger)))
+	})
+}
+
+func setupPath(label, path string) {
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceXS)).Children(func() {
+		ui.Text(label).Style(s.FontSize(design.FontBody), s.FontWeight(s.Semibold))
+		ui.Text(path).Style(s.Width(s.Fill), s.MinWidth(0), s.NoWrap(false), s.Padding(design.SpaceS),
+			s.FontSize(design.FontBody), s.Background(s.Palette.Background), s.Radius(design.RadiusControl),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Selectable()
 	})
 }
 

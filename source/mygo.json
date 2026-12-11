@@ -1,7 +1,7 @@
 {
   "name": "WinBox",
   "identifier": "io.github.tiramission.winbox",
-  "version": "0.10.7",
+  "version": "0.10.8",
   "icon": "assets/icon.png",
   "out": "../dist",
   "buildCommand": "go build -tags mygo_nowebview -ldflags=-H=windowsgui -o .installer/WinBoxSetupUI.exe ./cmd/setup",

@@ -88,7 +88,8 @@ WinBox 是一款 Windows 11 x64 托盘工具，提供两个互相独立的功能
 ## 3. 技术约束
 
 - 手动安装与卸载使用 MyGo 界面，分别提供安装目录和桌面快捷方式选项、卸载确认，以及执行状态和结果。NSIS 负责实际操作并保留静默安装、升级和卸载入口。
-- 交互卸载默认保留用户数据。勾选清除后，在程序卸载成功时移除当前用户的 `%AppData%\WinBox`，其中包含设置、最近使用记录和 Everything 数据。若清理失败，在完成界面单独提示。
+- 交互卸载分别显示完整的安装路径和数据路径，两者均可选择复制。默认保留用户数据。勾选清除后，在程序卸载成功时移除当前用户的 `%AppData%\WinBox`，其中包含设置、最近使用记录和 Everything 数据。若清理失败，在完成界面单独提示。
+- 安装版可从「关于与更新」打开卸载确认页，便携版和卸载程序缺失时入口禁用。
 - 纯 Go，不依赖 WebView2。界面使用 MyGo 1.0 beta 原生 `ui` 和主题，响应式状态由 MyGo 信号驱动，默认跟随 Windows 浅色或深色外观。
 - 发布构建使用 `CGO_ENABLED=0` 与 `mygo_nowebview`。
 - 平台调用封装在 `internal/winapi`，应用索引在 `internal/apps`，文件搜索在 `internal/everything`，配置在 `internal/config`，共享视觉规则在 `internal/design`；界面文件保留在 main 包。
