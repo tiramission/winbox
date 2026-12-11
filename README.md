@@ -83,9 +83,11 @@ WinBox 常驻托盘，左键单击托盘图标打开设置，右键菜单提供�
 
 从 [Releases](https://github.com/tiramission/winbox/releases) 下载：
 
-- `winbox-setup-*-amd64.exe`：安装包，支持自动更新。
+- `winbox-setup-*-amd64.exe`：安装包，提供 WinBox 原生安装和卸载界面，支持自动更新。
 - `winbox-*-windows-amd64.tar.gz`：便携包，解压后直接运行。
 - 增量补丁：供已安装的旧版本自动更新使用。
+
+交互卸载默认保留用户数据。勾选「同时清除用户数据」后，会在卸载成功时删除 `%AppData%\WinBox` 中的设置、使用记录和 Everything 数据。
 
 ## 构建
 
@@ -107,6 +109,7 @@ go tool mygo build -platform windows/amd64
 ## 项目结构
 
 - `source/main.go`：托盘、生命周期与启动参数（`--settings`、`--quick`、`--capture`）。
+- `source/cmd/setup` 提供安装与卸载界面，`source/installer.nsh` 将交互入口接入 MyGo 生成的 NSIS 安装包。打包时自动构建界面程序。
 - `source/launcher.go` 管理快速运行窗口与结果打开，`source/launcher_search.go` 管理索引和查询，`source/launcher_commands.go` 处理内置操作，`source/launcher_view.go` 绘制搜索界面。
 - `source/capture.go` 管理截图会话和选区，`source/capture_modes.go` 负责模式选择，`source/capture_toolbar.go` 负责选区工具栏，`source/capture_annotate.go` 管理标注，`source/capture_output.go` 负责复制与保存，`source/capture_pins.go` 管理贴图窗口。
 - `source/settings.go` 管理设置窗口及公共布局，`source/settings_catalog.go` 定义设置项与搜索，`source/settings_hotkeys.go` 处理快捷键编辑和注册，其余 `source/settings*.go` 按页面组织。

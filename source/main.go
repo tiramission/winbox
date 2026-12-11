@@ -1,19 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
-	"image/png"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -31,10 +28,7 @@ import (
 //go:embed assets/tray.png
 var trayImage []byte
 
-//go:embed assets/icon.png
-var appIcon []byte
-
-const appVersion = "0.10.6"
+const appVersion = "0.10.7"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {
@@ -514,19 +508,3 @@ func (a *application) reportCaptureError(err error) {
 	winapi.RoundWindow(win.NativeHandle())
 	winapi.TrimCaption(win.NativeHandle())
 }
-
-var appIconOnce sync.Once
-var appIconValue *ui.Bitmap
-
-// appIconBitmap decodes the embedded application icon once.
-func appIconBitmap() *ui.Bitmap {
-	appIconOnce.Do(func() {
-		img, err := png.Decode(bytes.NewReader(appIcon))
-		if err == nil {
-			appIconValue = ui.NewBitmap(img)
-		}
-	})
-	return appIconValue
-}
-
-var _ = fmt.Sprintf

@@ -75,9 +75,7 @@ func (a *application) guideView(close func()) {
 func (a *application) guideTitleBar(close func()) {
 	bar := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(design.SpaceS))
 	bar.Children(func() {
-		if icon := appIconBitmap(); icon != nil {
-			ui.Image(icon).Style(s.Width(20), s.Height(20), s.Radius(5))
-		}
+		design.AppMark(20)
 		ui.Text("WinBox").Style(s.FontSize(design.FontBody), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 		ui.Spacer()
 		design.IconButton(icons.X(), "关闭", design.IconButtonCompact).OnClick(close)

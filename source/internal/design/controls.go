@@ -26,6 +26,13 @@ func Button(label string, variant ButtonVariant) ui.Element {
 	return button
 }
 
+func AppMark(size int) ui.Element {
+	return ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(float32(size)/4),
+		style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Accent)).Children(func() {
+		ui.Icon(icons.WinBoxMark()).Style(style.Width(size), style.Height(size), style.TextColor(style.Palette.AccentText))
+	})
+}
+
 type IconButtonSize uint8
 
 const (

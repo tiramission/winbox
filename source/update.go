@@ -253,9 +253,7 @@ func (a *application) updateState(icon func() *ui.SVG, title, hint string) {
 func (a *application) updateHeader() {
 	header := ui.Row().Style(s.Width(s.Fill), s.Gap(design.SpaceS), s.Align(s.Center), s.Padding(0, 4, 0, 4))
 	header.Children(func() {
-		if icon := appIconBitmap(); icon != nil {
-			ui.Image(icon).Style(s.Width(24), s.Height(24), s.Radius(6))
-		}
+		design.AppMark(24)
 		ui.Text("WinBox 更新").Style(s.FontSize(design.FontCard), s.FontWeight(s.Bold))
 		if v := a.update.version; v != "" && a.update.phase != updateLatest && a.update.phase != updateFailed {
 			design.Badge("v"+v, s.Palette.Accent)

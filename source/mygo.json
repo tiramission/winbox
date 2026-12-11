@@ -1,9 +1,13 @@
 {
   "name": "WinBox",
   "identifier": "io.github.tiramission.winbox",
-  "version": "0.10.6",
+  "version": "0.10.7",
   "icon": "assets/icon.png",
   "out": "../dist",
+  "buildCommand": "go build -tags mygo_nowebview -ldflags=-H=windowsgui -o .installer/WinBoxSetupUI.exe ./cmd/setup",
+  "windows": {
+    "installerInclude": "installer.nsh"
+  },
   "updates": {
     "publicKey": "JzAG4NFdFWoEyWhYvuqrbLoLeOUjF9JikmoX4cyfyC4=",
     "github": "tiramission/winbox",
