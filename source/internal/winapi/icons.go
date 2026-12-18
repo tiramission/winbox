@@ -3,6 +3,9 @@ package winapi
 import (
 	"image"
 	"image/color"
+	"runtime"
+	"strconv"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -16,6 +19,7 @@ var (
 	getDIBits              = gdi32.NewProc("GetDIBits")
 	createCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
 	destroyIcon            = user32.NewProc("DestroyIcon")
+	extractIconEx          = shell32.NewProc("ExtractIconExW")
 )
 
 type shFileInfo struct {
@@ -71,29 +75,71 @@ func ShellIcon(path string) *image.RGBA {
 		return nil
 	}
 	defer destroyIcon.Call(info.icon)
-	var ii iconInfo
-	if ok, _, _ := getIconInfo.Call(info.icon, uintptr(unsafe.Pointer(&ii))); ok == 0 || ii.color == 0 {
+	return iconImage(info.icon)
+}
+
+// ResourceIcon extracts the icon named by a shell icon reference such as
+// "C:\path\app.exe,-101" or a plain file path. It falls back to the file's
+// shell icon when the indexed resource cannot be extracted.
+func ResourceIcon(reference string) *image.RGBA {
+	file, index := splitIconReference(reference)
+	if file == "" {
 		return nil
 	}
-	defer deleteObject.Call(ii.color)
-	if ii.mask != 0 {
-		defer deleteObject.Call(ii.mask)
-	}
-	var bm gdiBitmap
-	getObject.Call(ii.color, unsafe.Sizeof(bm), uintptr(unsafe.Pointer(&bm)))
-	if bm.width <= 0 || bm.height <= 0 {
+	name, err := windows.UTF16PtrFromString(file)
+	if err != nil {
 		return nil
 	}
-	w, h := int(bm.width), int(bm.height)
-	if w > 256 || h > 256 {
+	var large uintptr
+	count, _, _ := extractIconEx.Call(uintptr(unsafe.Pointer(name)), uintptr(int32(index)), uintptr(unsafe.Pointer(&large)), 0, 1)
+	runtime.KeepAlive(name)
+	if count > 0 && large != 0 {
+		defer destroyIcon.Call(large)
+		if img := iconImage(large); img != nil {
+			return img
+		}
+	}
+	return ShellIcon(file)
+}
+
+func splitIconReference(reference string) (string, int) {
+	reference = strings.Trim(strings.TrimSpace(reference), "\"")
+	if reference == "" {
+		return "", 0
+	}
+	if comma := strings.LastIndex(reference, ","); comma > 0 {
+		if index, err := strconv.Atoi(strings.TrimSpace(reference[comma+1:])); err == nil {
+			file := strings.TrimSpace(strings.Trim(reference[:comma], "\""))
+			return file, index
+		}
+	}
+	return strings.Trim(reference, "\""), 0
+}
+
+func iconImage(icon uintptr) *image.RGBA {
+	var info iconInfo
+	if ok, _, _ := getIconInfo.Call(icon, uintptr(unsafe.Pointer(&info))); ok == 0 || info.color == 0 {
 		return nil
 	}
-	rgba := readBitmap(ii.color, w, h)
+	defer deleteObject.Call(info.color)
+	if info.mask != 0 {
+		defer deleteObject.Call(info.mask)
+	}
+	var bitmap gdiBitmap
+	getObject.Call(info.color, unsafe.Sizeof(bitmap), uintptr(unsafe.Pointer(&bitmap)))
+	if bitmap.width <= 0 || bitmap.height <= 0 {
+		return nil
+	}
+	width, height := int(bitmap.width), int(bitmap.height)
+	if width > 256 || height > 256 {
+		return nil
+	}
+	rgba := readBitmap(info.color, width, height)
 	if rgba == nil {
 		return nil
 	}
-	if !hasAlpha(rgba) && ii.mask != 0 {
-		applyMask(rgba, ii.mask)
+	if !hasAlpha(rgba) && info.mask != 0 {
+		applyMask(rgba, info.mask)
 	}
 	return rgba
 }

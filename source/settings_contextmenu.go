@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -20,6 +22,25 @@ type contextMenuState struct {
 	loading  bool
 	packages []contextmenu.Package
 	query    ui.Signal[string]
+	previews map[string]*contextMenuPreview
+}
+
+const contextMenuPreviewTimeout = 5 * time.Second
+
+type contextMenuPreview struct {
+	open    bool
+	loading bool
+	loaded  bool
+	items   []contextMenuPreviewItem
+	problem string
+}
+
+type contextMenuPreviewItem struct {
+	verb    string
+	sample  string
+	title   string
+	problem string
+	icon    *ui.Bitmap
 }
 
 func (a *application) loadContextMenu() {
@@ -36,6 +57,7 @@ func (a *application) loadContextMenu() {
 			a.contextMenuState.loading = false
 			a.contextMenuState.loaded = true
 			a.contextMenuState.packages = packages
+			a.contextMenuState.previews = map[string]*contextMenuPreview{}
 			a.contextMenuIcons = map[string]*ui.Bitmap{}
 			if a.settings != nil {
 				a.refreshSettingsView()
@@ -138,7 +160,14 @@ func (a *application) contextMenuView() {
 					if i > 0 {
 						settingsRowDivider()
 					}
-					ui.Box().Key(pkg.PackageID).Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() { a.contextMenuRow(pkg) })
+					ui.Box().Key(pkg.PackageID).Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+						a.contextMenuRow(pkg)
+						if preview := state.previews[pkg.PackageID]; preview != nil && preview.open {
+							ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, 0, design.SpaceS, 0)).Children(func() {
+								a.contextMenuPreviewPanel(preview)
+							})
+						}
+					})
 				}
 			})
 		})
@@ -146,8 +175,158 @@ func (a *application) contextMenuView() {
 }
 
 func (a *application) contextMenuRow(pkg contextmenu.Package) {
+	icon := icons.ChevronRight()
+	actionLabel := "预览 " + pkg.Name + " 的菜单项"
+	if preview := a.contextMenuState.previews[pkg.PackageID]; preview != nil && preview.open {
+		icon = icons.ChevronDown()
+		actionLabel = "收起 " + pkg.Name + " 的菜单项"
+	}
 	settingsRecordRow(pkg.Name, contextMenuDetail(pkg), fmt.Sprintf("%d 项", len(pkg.Items)),
-		contextMenuHint(pkg), a.contextMenuIcon(pkg), icons.ContextMenu, s.Palette.Accent, false, false, nil)
+		contextMenuHint(pkg), a.contextMenuIcon(pkg), icons.ContextMenu, s.Palette.Accent, false, false, func() {
+			design.IconButton(icon, actionLabel, design.IconButtonCompact).OnClick(func() { a.toggleContextMenuPreview(pkg) })
+		})
+}
+
+func (a *application) toggleContextMenuPreview(pkg contextmenu.Package) {
+	state := &a.contextMenuState
+	if state.previews == nil {
+		state.previews = map[string]*contextMenuPreview{}
+	}
+	preview := state.previews[pkg.PackageID]
+	if preview == nil {
+		preview = &contextMenuPreview{}
+		state.previews[pkg.PackageID] = preview
+	}
+	if preview.open {
+		preview.open = false
+		a.refreshSettingsView()
+		return
+	}
+	preview.open = true
+	if preview.loaded || preview.loading {
+		a.refreshSettingsView()
+		return
+	}
+	preview.loading = true
+	a.refreshSettingsView()
+	go func() {
+		type outcome struct {
+			items []contextmenu.PreviewItem
+			err   error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			items, err := contextmenu.Preview(pkg)
+			done <- outcome{items: items, err: err}
+		}()
+		var result outcome
+		select {
+		case result = <-done:
+		case <-time.After(contextMenuPreviewTimeout):
+			result.err = errors.New("读取超时，请稍后重试")
+		}
+		mygo.RunOnMain(func() {
+			preview.loading = false
+			preview.loaded = true
+			preview.problem = ""
+			preview.items = nil
+			if result.err != nil {
+				preview.problem = result.err.Error()
+			} else {
+				items := make([]contextMenuPreviewItem, 0, len(result.items))
+				for _, item := range result.items {
+					rendered := contextMenuPreviewItem{
+						verb: item.Verb, sample: item.SampleType, title: item.Title, problem: item.Problem,
+					}
+					if item.Icon != nil {
+						rendered.icon = ui.NewBitmap(item.Icon)
+					}
+					items = append(items, rendered)
+				}
+				preview.items = items
+			}
+			if a.settings != nil {
+				a.refreshSettingsView()
+			}
+		})
+	}()
+}
+
+func (a *application) contextMenuPreviewPanel(preview *contextMenuPreview) {
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceS),
+		s.Padding(design.SpaceS, design.SpaceM, design.SpaceM, design.SpaceM),
+		s.Background(s.Palette.Background), s.Radius(design.RadiusControl),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.7))).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
+			ui.Text("菜单项预览").Style(s.FontSize(design.FontHint), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+			ui.Spacer()
+			ui.Text("按示例项目读取，不会执行命令").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+		})
+		if preview.loading && !preview.loaded {
+			ui.Text("正在读取菜单预览…").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+			return
+		}
+		if preview.problem != "" {
+			ui.Text("无法读取菜单预览："+preview.problem).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
+			return
+		}
+		if len(preview.items) == 0 {
+			ui.Text("没有可预览的菜单命令").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
+			return
+		}
+		for _, item := range preview.items {
+			contextMenuPreviewRow(item)
+		}
+	})
+}
+
+func contextMenuPreviewRow(item contextMenuPreviewItem) {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
+		ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			if item.icon != nil {
+				ui.Image(item.icon).Style(s.Width(16), s.Height(16))
+			} else {
+				ui.Icon(icons.Command).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+			}
+		})
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			if item.title != "" {
+				ui.Text(item.title).Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text), s.NoWrap(false))
+				details := make([]string, 0, 2)
+				if verb := strings.TrimSpace(item.verb); verb != "" {
+					details = append(details, verb)
+				}
+				if sample := contextMenuSampleLabel(item.sample); sample != "" {
+					details = append(details, "示例："+sample)
+				}
+				if len(details) > 0 {
+					ui.Text(strings.Join(details, " · ")).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
+				}
+				return
+			}
+			verb := strings.TrimSpace(item.verb)
+			if verb == "" {
+				verb = "菜单命令"
+			}
+			ui.Text(verb).Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
+			problem := strings.TrimSpace(item.problem)
+			if problem == "" {
+				problem = "未返回菜单文字"
+			}
+			ui.Text(problem).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
+		})
+	})
+}
+
+func contextMenuSampleLabel(sample string) string {
+	sample = strings.TrimSpace(sample)
+	if sample == "" {
+		return ""
+	}
+	if strings.HasPrefix(sample, ".") {
+		return sample + " 文件"
+	}
+	return contextMenuTypeName(sample)
 }
 
 func (a *application) contextMenuIcon(pkg contextmenu.Package) *ui.Bitmap {

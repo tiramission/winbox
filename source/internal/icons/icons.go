@@ -36,6 +36,14 @@ var check = sync.OnceValue(func() *ui.SVG { return strokeIcon(`<path d="M20 6 9 
 
 func Check() *ui.SVG { return check() }
 
+var chevronDown = sync.OnceValue(func() *ui.SVG { return strokeIcon(`<path d="m6 9 6 6 6-6" />`) })
+
+func ChevronDown() *ui.SVG { return chevronDown() }
+
+var chevronRight = sync.OnceValue(func() *ui.SVG { return strokeIcon(`<path d="m9 18 6-6-6-6" />`) })
+
+func ChevronRight() *ui.SVG { return chevronRight() }
+
 var circle = sync.OnceValue(func() *ui.SVG { return strokeIcon(`<circle cx="12" cy="12" r="10" />`) })
 
 func Circle() *ui.SVG { return circle() }

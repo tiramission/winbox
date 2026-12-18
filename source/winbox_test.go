@@ -589,6 +589,50 @@ func TestContextMenuSettingsListsAndFiltersPackages(t *testing.T) {
 	}
 }
 
+func TestContextMenuPreviewPanelShowsTitleAndFallback(t *testing.T) {
+	packages := []contextmenu.Package{
+		{Name: "记事本", PackageID: "Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe", Items: []contextmenu.MenuItem{{
+			Verb: "OpenInNotepad", CLSID: "CA6CC9F1-867A-481E-951E-A28C5E4F01EA", Types: []string{"*", "Directory"},
+		}}},
+		{Name: "Bandizip", PackageID: "BandizipShellext3_1.0.0.4_x64__k548er2v6phy8", Items: []contextmenu.MenuItem{
+			{Verb: "BandizipShellMenu", CLSID: "0001DEAD-9BF7-4CFA-8A5C-DE8679340001", Types: []string{"Directory"}},
+		}},
+	}
+	previews := map[string]*contextMenuPreview{
+		"Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe": {
+			open: true, loaded: true,
+			items: []contextMenuPreviewItem{
+				{verb: "OpenInNotepad", sample: "Directory", title: "在记事本中编辑"},
+				{verb: "BrokenCommand", sample: "Directory", problem: "读取菜单文字失败（0x80004005）"},
+			},
+		},
+	}
+	for _, dark := range []bool{false, true} {
+		app := application{}
+		app.settingsState.Category = categoryContextMenu
+		app.contextMenuState = contextMenuState{loaded: true, packages: packages, previews: previews}
+		tester := ui.NewTester(app.settingsView, 780, 660)
+		tester.SetDark(dark)
+		tester.Frame()
+		for _, want := range []string{
+			"菜单项预览", "按示例项目读取，不会执行命令", "在记事本中编辑",
+			"OpenInNotepad · 示例：文件夹", "BrokenCommand", "读取菜单文字失败（0x80004005）",
+		} {
+			if !tester.HasText(want) {
+				t.Fatalf("dark=%v: preview panel is missing %q", dark, want)
+			}
+		}
+		if _, found := tester.Find("预览 记事本 的菜单项"); found {
+			t.Fatalf("dark=%v: expanded package still offers the preview action", dark)
+		}
+		if _, found := tester.Find("收起 记事本 的菜单项"); !found {
+			t.Fatalf("dark=%v: expanded package has no collapse action", dark)
+		}
+		if _, found := tester.Find("预览 Bandizip 的菜单项"); !found {
+			t.Fatalf("dark=%v: collapsed package has no preview icon action", dark)
+		}
+	}
+}
 func TestContextMenuHintListsCommandsAndScope(t *testing.T) {
 	pkg := contextmenu.Package{
 		PackageID:       "Sample_1.0_x64__abc",
