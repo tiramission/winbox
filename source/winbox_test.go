@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/tiramission/winbox/source/internal/config"
+	"github.com/tiramission/winbox/source/internal/contextmenu"
 	"github.com/tiramission/winbox/source/internal/everything"
 	"github.com/tiramission/winbox/source/internal/icons"
 	"github.com/tiramission/winbox/source/internal/winapi"
@@ -525,6 +526,109 @@ func TestAboutShowsUninstallEntry(t *testing.T) {
 	}
 }
 
+func TestContextMenuSettingsListsAndFiltersPackages(t *testing.T) {
+	packages := []contextmenu.Package{
+		{
+			Name:            "记事本",
+			PackageID:       "Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe",
+			Publisher:       "Microsoft Corporation",
+			Version:         "11.0",
+			Architecture:    "x64",
+			InstallLocation: "C:/Program Files/WindowsApps/Notepad",
+			Items: []contextmenu.MenuItem{{
+				Verb: "OpenInNotepad", CLSID: "CA6CC9F1-867A-481E-951E-A28C5E4F01EA", Types: []string{"*", "Directory"},
+			}},
+		},
+		{
+			Name:         "Bandizip",
+			PackageID:    "BandizipShellext3_1.0.0.4_x64__k548er2v6phy8",
+			Publisher:    "Bandisoft",
+			Version:      "1.0.0.4",
+			Architecture: "x64",
+			Items: []contextmenu.MenuItem{
+				{Verb: "BandizipShellMenu", CLSID: "0001DEAD-9BF7-4CFA-8A5C-DE8679340001", Types: []string{"Directory", "*"}},
+				{Verb: "BandizipShellExtension", CLSID: "0001DEAD-9BF7-4CFA-8A5C-DE8679340002", Types: []string{"Directory\\Background"}},
+			},
+		},
+	}
+	for _, dark := range []bool{false, true} {
+		app := application{}
+		app.settingsState.Category = categoryContextMenu
+		app.contextMenuState = contextMenuState{loaded: true, packages: packages}
+		tester := ui.NewTester(app.settingsView, 780, 660)
+		tester.SetDark(dark)
+		tester.Frame()
+		for _, want := range []string{
+			"右键菜单", "2 个打包应用 · 只读查看", "记事本", "Bandizip",
+			"所有文件、文件夹 · Microsoft Corporation", "文件夹、所有文件、文件夹背景 · Bandisoft",
+			"1 项", "2 项",
+		} {
+			if !tester.HasText(want) {
+				t.Fatalf("dark=%v: context menu page is missing %q", dark, want)
+			}
+		}
+	}
+	app := application{}
+	app.settingsState.Category = categoryContextMenu
+	app.contextMenuState = contextMenuState{loaded: true, packages: packages}
+	app.contextMenuState.query.Set("bandizip")
+	tester := ui.NewTester(app.settingsView, 780, 660)
+	tester.Frame()
+	if !tester.HasText("1 / 2 个打包应用 · 只读查看") || !tester.HasText("Bandizip") || tester.HasText("记事本") {
+		t.Fatal("search did not narrow the context menu packages")
+	}
+	app.contextMenuState.query.Set("文件夹背景")
+	tester.Frame()
+	if !tester.HasText("Bandizip") || tester.HasText("记事本") {
+		t.Fatal("search did not match localized menu scopes")
+	}
+	app.contextMenuState.query.Set("missing")
+	tester.Frame()
+	if !tester.HasText("没有匹配的打包应用") {
+		t.Fatal("empty search state is missing")
+	}
+}
+
+func TestContextMenuHintListsCommandsAndScope(t *testing.T) {
+	pkg := contextmenu.Package{
+		PackageID:       "Sample_1.0_x64__abc",
+		Publisher:       "Sample",
+		Version:         "1.0",
+		Architecture:    "x64",
+		InstallLocation: "C:/Sample",
+		Items: []contextmenu.MenuItem{
+			{Verb: "EditWith", CLSID: "CLSID-1", Types: []string{".jpg", ".png", ".gif", ".bmp"}},
+			{Verb: "Background", CLSID: "CLSID-2", Types: []string{"Directory\\Background"}},
+		},
+	}
+	if scope := contextMenuScope(pkg); scope != "文件夹背景、4 个文件类型" {
+		t.Fatalf("scope = %q", scope)
+	}
+	hint := contextMenuHint(pkg)
+	for _, want := range []string{
+		"包标识：Sample_1.0_x64__abc", "发布者：Sample", "版本：1.0（x64）", "安装位置：C:/Sample",
+		"EditWith（CLSID CLSID-1）", "范围：.jpg、.png、.gif、.bmp", "文件夹背景（Directory\\Background）",
+	} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("hint is missing %q:\n%s", want, hint)
+		}
+	}
+}
+
+func TestSettingsSearchFindsContextMenuPage(t *testing.T) {
+	p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := application{preferences: p}
+	app.settingsState.Category = categoryGeneral
+	app.settingsState.Query.Set("右键菜单")
+	tester := ui.NewTester(app.settingsView, 780, 660)
+	tester.Frame()
+	if !tester.HasText("打包应用右键菜单") {
+		t.Fatal("settings search does not list the context menu page")
+	}
+}
 func TestSettingsPagesRenderInBothThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
@@ -553,7 +657,7 @@ func TestSettingsContentFitsWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := application{preferences: p}
-	for _, category := range []string{categoryGeneral, categoryLauncher, categoryFiles, categoryCapture, categoryAbout} {
+	for _, category := range []string{categoryGeneral, categoryLauncher, categoryFiles, categoryCapture, categoryContextMenu, categoryAbout} {
 		a.settingsState.Category = category
 		for _, height := range []int{660, 540} {
 			tt := ui.NewTester(a.settingsView, 780, float32(height))

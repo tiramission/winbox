@@ -202,6 +202,7 @@ func (a *application) settingsCategories() []settingsCategory {
 		{ID: categoryFiles, Title: "文件搜索", Icon: icons.FileSearch(), Groups: a.fileSettingsGroups()},
 		{ID: categoryTray, Title: "托盘菜单", Icon: icons.LayoutGrid(), Groups: a.traySettingsGroups()},
 		{ID: categoryApps, Title: "应用列表", Icon: icons.Package(), Groups: a.appListSettingsGroups()},
+		{ID: categoryContextMenu, Title: "右键菜单", Icon: icons.ContextMenu(), Groups: a.contextMenuSettingsGroups()},
 		{ID: categoryCapture, Title: "截图贴图", Icon: icons.Crop(), Groups: []settingsGroup{
 			{ID: "capture", Title: "", Items: []settingsItem{
 				{ID: "enabled", Title: "启用", Description: "按快捷键框选屏幕，复制或贴到窗口上方", Keywords: []string{"启用", "开关"},

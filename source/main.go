@@ -71,6 +71,8 @@ type application struct {
 	trayIcons        map[string]*ui.Bitmap
 	appListState     appListState
 	appIcons         map[string]*ui.Bitmap
+	contextMenuState contextMenuState
+	contextMenuIcons map[string]*ui.Bitmap
 }
 
 func main() {

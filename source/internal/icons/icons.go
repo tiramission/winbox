@@ -75,6 +75,15 @@ var command = sync.OnceValue(func() *ui.SVG {
 
 func Command() *ui.SVG { return command() }
 
+var contextMenu = sync.OnceValue(func() *ui.SVG {
+	return strokeIcon(`<rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M7 8h10" />
+  <path d="M7 12h10" />
+  <path d="M7 16h10" />`)
+})
+
+func ContextMenu() *ui.SVG { return contextMenu() }
+
 var copy = sync.OnceValue(func() *ui.SVG {
 	return strokeIcon(`<rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
   <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />`)

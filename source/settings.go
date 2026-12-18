@@ -16,14 +16,15 @@ import (
 
 // Settings category IDs stay stable so the selected page survives rebuilds.
 const (
-	categoryGeneral  = "general"
-	categoryLauncher = "launcher"
-	categoryFiles    = "files"
-	categoryCapture  = "capture"
-	categoryHotkeys  = "hotkeys"
-	categoryTray     = "tray"
-	categoryApps     = "apps"
-	categoryAbout    = "about"
+	categoryGeneral     = "general"
+	categoryLauncher    = "launcher"
+	categoryFiles       = "files"
+	categoryCapture     = "capture"
+	categoryHotkeys     = "hotkeys"
+	categoryTray        = "tray"
+	categoryApps        = "apps"
+	categoryContextMenu = "contextmenu"
+	categoryAbout       = "about"
 )
 
 func (a *application) showSettings() {
@@ -125,7 +126,7 @@ var settingsSections = []struct {
 	IDs   []string
 }{
 	{"启动与截图", []string{categoryLauncher, categoryCapture}},
-	{"系统内容", []string{categoryFiles, categoryTray, categoryApps}},
+	{"系统内容", []string{categoryFiles, categoryTray, categoryApps, categoryContextMenu}},
 	{"应用配置", []string{categoryGeneral, categoryHotkeys}},
 	{"关于", []string{categoryAbout}},
 }
@@ -234,6 +235,9 @@ func (a *application) settingsContent() {
 			return
 		case categoryApps:
 			a.appListView()
+			return
+		case categoryContextMenu:
+			a.contextMenuView()
 			return
 		}
 	}
@@ -416,6 +420,8 @@ func (a *application) loadSettingsRecords(category string) {
 	switch category {
 	case categoryApps:
 		a.ensureApps()
+	case categoryContextMenu:
+		a.ensureContextMenu()
 	case categoryTray:
 		if !a.trayState.loaded {
 			a.refreshTrayEntries()
