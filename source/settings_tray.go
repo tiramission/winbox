@@ -56,7 +56,7 @@ func (a *application) traySettingsGroups() []settingsGroup {
 		ID: "tray-list", Title: "托盘图标记录", Description: "按文件名或路径查找托盘记录，打开程序所在位置或清理记录。",
 		Keywords: []string{"托盘", "菜单", "图标", "路径", "所在位置", "无效", "失效", "清理", "注册表", "notifyicon"},
 		Build: func() {
-			design.Button("打开", design.ButtonSecondary).Label("打开托盘菜单").OnClick(func() { a.openCategory(categoryTray) })
+			design.IconButton(icons.ChevronRight(), "打开托盘菜单", design.IconButtonPlain).OnClick(func() { a.openCategory(categoryTray) })
 		},
 	}}}}
 }

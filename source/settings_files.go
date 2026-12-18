@@ -67,7 +67,7 @@ func (a *application) fileSettingsGroups() []settingsGroup {
 				Build:   func() { a.fileComponentControls(1) }},
 			{ID: "check", Title: "检查新版本", Description: a.fileVersionText(), Keywords: []string{"检查", "新版本", "更新", "everything", "es"},
 				Build: func() {
-					design.Button("检查", design.ButtonSecondary).Label("检查文件搜索组件的新版本").OnClick(a.checkFileSearchUpdates)
+					design.IconButton(icons.RefreshCw(), "检查文件搜索组件的新版本", design.IconButtonPlain).OnClick(a.checkFileSearchUpdates)
 				}},
 		}},
 		{ID: "program", Title: "程序", Items: []settingsItem{

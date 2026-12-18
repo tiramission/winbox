@@ -75,14 +75,14 @@ func (a *application) settingsCategories() []settingsCategory {
 					Build: func() {
 						ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
 							design.Keycap(a.preferences.Features[0].Key)
-							design.Button("管理", design.ButtonGhost).Label("管理快捷键").OnClick(func() { a.openCategory(categoryHotkeys) })
+							design.IconButton(icons.Pencil(), "管理快速运行快捷键", design.IconButtonCompact).OnClick(func() { a.openCategory(categoryHotkeys) })
 						})
 					}},
 				{ID: "shortcut-capture", Title: "截图贴图", Description: "框选屏幕", Keywords: []string{"快捷键", "热键", "截图"},
 					Build: func() {
 						ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
 							design.Keycap(a.preferences.Features[1].Key)
-							design.Button("管理", design.ButtonGhost).Label("管理快捷键").OnClick(func() { a.openCategory(categoryHotkeys) })
+							design.IconButton(icons.Pencil(), "管理截图贴图快捷键", design.IconButtonCompact).OnClick(func() { a.openCategory(categoryHotkeys) })
 						})
 					}},
 				{ID: "shortcut-pin", Title: "贴图", Description: "贴出截图选区或剪贴板中的图片", Keywords: []string{"快捷键", "热键", "贴图", "pin"},
@@ -93,7 +93,7 @@ func (a *application) settingsCategories() []settingsCategory {
 								key = entry.Key
 							}
 							design.Keycap(key)
-							design.Button("管理", design.ButtonGhost).Label("管理快捷键").OnClick(func() { a.openCategory(categoryHotkeys) })
+							design.IconButton(icons.Pencil(), "管理贴图快捷键", design.IconButtonCompact).OnClick(func() { a.openCategory(categoryHotkeys) })
 						})
 					}},
 			}},
@@ -183,7 +183,7 @@ func (a *application) settingsCategories() []settingsCategory {
 			{ID: "results", Title: "结果", Items: []settingsItem{
 				{ID: "limit", Title: "结果数量", Description: "搜索窗口最多显示几条", Keywords: []string{"结果", "数量", "条数"},
 					Build: func() { a.limitSelect() }},
-				{ID: "refresh-period", Title: "自动刷新周期", Description: "应用列表每 " + config.AppRefreshLabel(a.preferences.AppRefreshSeconds) + " 自动更新", Keywords: []string{"刷新", "周期", "自动", "应用列表", "缓存", "秒", "分钟"},
+				{ID: "refresh-period", Title: "自动刷新周期", Description: "应用列表每 " + config.AppRefreshLabel(a.preferences.AppRefreshSeconds) + " 自动更新", Keywords: []string{"刷新", "周期", "自动", "应用列表", "缓存", "秒"},
 					Build: func() { a.refreshPeriodSelect() }},
 				{ID: "details", Title: "结果详情", Description: "在每条搜索结果下方显示其所在路径", Keywords: []string{"详情", "副标题", "路径", "位置"},
 					Build: func() {
@@ -191,7 +191,7 @@ func (a *application) settingsCategories() []settingsCategory {
 					}},
 				{ID: "refresh", Title: "应用列表", Description: a.cacheLabel(), Keywords: []string{"刷新", "索引", "应用列表", "缓存"},
 					Build: func() {
-						design.Button("刷新", design.ButtonSecondary).Label("刷新应用列表").OnClick(func() {
+						design.IconButton(icons.RefreshCw(), "刷新应用列表", design.IconButtonPlain).OnClick(func() {
 							a.launcher.refresh(true)
 							a.toastMessage, a.toastKind = "正在刷新应用列表", "success"
 							a.refreshSettingsView()

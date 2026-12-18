@@ -28,7 +28,7 @@ import (
 //go:embed assets/tray.png
 var trayImage []byte
 
-const appVersion = "0.10.8"
+const appVersion = "0.11.0"
 
 // trayItems holds the menu entries whose state follows the application.
 type trayItems struct {

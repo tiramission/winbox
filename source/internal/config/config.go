@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 )
 
-const DefaultAppRefreshSeconds = 24 * 60 * 60
+const DefaultAppRefreshSeconds = 30
 
 // AppRefreshChoices are the launcher index refresh intervals exposed in settings.
-var AppRefreshChoices = []int{10, 30, 60, 5 * 60, 15 * 60, 30 * 60, 60 * 60, 6 * 60 * 60, 12 * 60 * 60, 24 * 60 * 60}
+var AppRefreshChoices = []int{10, 30}
 
 // NormalizeAppRefreshSeconds returns a supported interval or the default.
 func NormalizeAppRefreshSeconds(seconds int) int {
@@ -25,15 +25,7 @@ func NormalizeAppRefreshSeconds(seconds int) int {
 
 // AppRefreshLabel formats a supported interval for settings.
 func AppRefreshLabel(seconds int) string {
-	seconds = NormalizeAppRefreshSeconds(seconds)
-	switch {
-	case seconds < 60:
-		return fmt.Sprintf("%d 秒", seconds)
-	case seconds < 60*60:
-		return fmt.Sprintf("%d 分钟", seconds/60)
-	default:
-		return fmt.Sprintf("%d 小时", seconds/(60*60))
-	}
+	return fmt.Sprintf("%d 秒", NormalizeAppRefreshSeconds(seconds))
 }
 
 // Feature is one switchable part of WinBox and its global shortcut.

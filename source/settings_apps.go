@@ -95,7 +95,7 @@ func (a *application) appListSettingsGroups() []settingsGroup {
 		ID: "app-list", Title: "已安装应用", Description: "按名称、发布者或安装来源查看应用。",
 		Keywords: []string{"应用", "列表", "程序", "卸载", "安装", "uninstall", "注册表", "系统", "用户"},
 		Build: func() {
-			design.Button("打开", design.ButtonSecondary).Label("打开应用列表").OnClick(func() { a.openCategory(categoryApps) })
+			design.IconButton(icons.ChevronRight(), "打开应用列表", design.IconButtonPlain).OnClick(func() { a.openCategory(categoryApps) })
 		},
 	}}}}
 }

@@ -111,7 +111,7 @@ func (a *application) contextMenuSettingsGroups() []settingsGroup {
 		Description: "只读查看 Windows 11 新版右键菜单中的 AppX / MSIX 打包应用。",
 		Keywords:    []string{"右键", "右键菜单", "上下文菜单", "快捷菜单", "appx", "msix", "打包应用", "资源管理器", "contextmenu", "context menu", "explorer"},
 		Build: func() {
-			design.Button("打开", design.ButtonSecondary).Label("打开右键菜单").OnClick(func() { a.openCategory(categoryContextMenu) })
+			design.IconButton(icons.ChevronRight(), "打开右键菜单", design.IconButtonPlain).OnClick(func() { a.openCategory(categoryContextMenu) })
 		},
 	}}}}
 }

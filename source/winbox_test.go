@@ -672,6 +672,39 @@ func TestSettingsSearchFindsContextMenuPage(t *testing.T) {
 	if !tester.HasText("打包应用右键菜单") {
 		t.Fatal("settings search does not list the context menu page")
 	}
+	if _, found := tester.Find("打开右键菜单"); !found {
+		t.Fatal("settings search entry has no icon action to open the context menu page")
+	}
+}
+
+func TestSettingsRowActionsUseIconButtons(t *testing.T) {
+	p, err := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	general := application{preferences: p}
+	general.settingsState.Category = categoryGeneral
+	tester := ui.NewTester(general.settingsView, 780, 660)
+	tester.Frame()
+	for _, label := range []string{"管理快速运行快捷键", "管理截图贴图快捷键", "管理贴图快捷键"} {
+		if _, found := tester.Find(label); !found {
+			t.Fatalf("general settings is missing icon action %q", label)
+		}
+	}
+	launcher := application{preferences: p}
+	launcher.settingsState.Category = categoryLauncher
+	tester = ui.NewTester(launcher.settingsView, 780, 660)
+	tester.Frame()
+	if _, found := tester.Find("刷新应用列表"); !found {
+		t.Fatal("launcher settings is missing the refresh icon action")
+	}
+	files := application{preferences: p}
+	files.settingsState.Category = categoryFiles
+	tester = ui.NewTester(files.settingsView, 780, 660)
+	tester.Frame()
+	if _, found := tester.Find("检查文件搜索组件的新版本"); !found {
+		t.Fatal("file search settings is missing the check icon action")
+	}
 }
 func TestSettingsPagesRenderInBothThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
