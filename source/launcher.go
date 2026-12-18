@@ -2,6 +2,8 @@ package main
 
 import (
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -199,15 +201,44 @@ func (l *launcher) openFileSettings() {
 	}
 }
 
-// hasFileResult reports whether the list includes an Everything hit, which is
-// when Shift+Enter is worth offering.
-func (l *launcher) hasFileResult() bool {
-	for _, item := range l.results {
-		if item.Source == sourceEverything {
-			return true
+// selectedRevealable reports whether Shift+Enter can locate the selected
+// result in Explorer.
+func (l *launcher) selectedRevealable() bool {
+	if l.selected < 0 || l.selected >= len(l.results) {
+		return false
+	}
+	_, ok := launcherRevealPath(l.results[l.selected])
+	return ok
+}
+
+// launcherRevealPath is the filesystem item Explorer should show for a
+// result: the target program for a traditional app shortcut, the package
+// directory for a packaged app, and the item itself for paths and files.
+func launcherRevealPath(item target) (string, bool) {
+	switch item.Kind {
+	case kindAction, kindURL:
+		return "", false
+	case kindUWP:
+		for _, candidate := range []string{item.DetailPath, item.TargetPath, item.Path} {
+			if path, ok := localFilesystemPath(candidate); ok {
+				return path, true
+			}
+		}
+		return "", false
+	case kindApp:
+		if path, ok := localFilesystemPath(item.TargetPath); ok {
+			return path, true
 		}
 	}
-	return false
+	return localFilesystemPath(item.Path)
+}
+
+func localFilesystemPath(value string) (string, bool) {
+	value = strings.TrimSpace(strings.Trim(value, "\""))
+	if value == "" || !filepath.IsAbs(value) {
+		return "", false
+	}
+	return value, true
 }
 
 // openSettings hides the launcher without restoring the previous foreground
@@ -299,7 +330,12 @@ func (l *launcher) open(index int, mode openMode) {
 	var err error
 	switch mode {
 	case openReveal:
-		err = revealLauncherTarget(item.Path)
+		location, ok := launcherRevealPath(item)
+		if !ok {
+			l.problem = "无法在资源管理器中定位「" + item.Name + "」。"
+			return
+		}
+		err = revealLauncherTarget(location)
 	case openCopy:
 		err = copyLauncherText(item.Path)
 	default:

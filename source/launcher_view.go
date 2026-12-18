@@ -156,9 +156,9 @@ func sourceDescription(source string) string {
 func kindDescription(kind string) string {
 	switch kind {
 	case kindApp:
-		return "传统应用：通过普通 Windows 桌面程序启动。"
+		return "传统应用：通过普通 Windows 桌面程序启动，Shift+Enter 在资源管理器中打开应用所在位置。"
 	case kindUWP:
-		return "打包应用：通过 Windows 应用包注册和启动。"
+		return "打包应用：通过 Windows 应用包注册和启动，Shift+Enter 在资源管理器中打开应用所在位置。"
 	case kindURL:
 		return "网址：将在默认浏览器中打开。"
 	case kindPath:
@@ -250,7 +250,14 @@ func (l *launcher) view() {
 			} else {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					for i, item := range l.results {
-						row := ui.ButtonBase().Label(item.Name).OnClick(func() { l.activate(i) }).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.Height(launcherRow), s.Gap(design.SpaceM), s.Padding(design.SpaceS, design.SpaceS), s.Radius(design.RadiusControl))
+						row := ui.ButtonBase().Label(item.Name).OnClick(func() { l.activate(i) })
+						row.ContextMenu(func(m *ui.Menu) {
+							m.Item("打开").OnClick(func() { l.activate(i) })
+							if _, ok := launcherRevealPath(item); ok {
+								m.Item(resultRevealLabel(item)).OnClick(func() { l.open(i, openReveal) })
+							}
+						})
+						row.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.MinWidth(0), s.Height(launcherRow), s.Gap(design.SpaceM), s.Padding(design.SpaceS, design.SpaceS), s.Radius(design.RadiusControl), s.Overflow(s.Clip))
 						if i == l.selected {
 							row.Style(s.Background(s.Palette.Accent.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.28)))
 						} else {
@@ -274,21 +281,20 @@ func (l *launcher) view() {
 							tile.Children(func() {
 								l.itemIcon(item)
 							})
-							ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
-								ui.Text(item.Name).Style(s.FontSize(design.FontBody), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
+							ui.Column().Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(0), s.Gap(1), s.Overflow(s.Clip)).Children(func() {
+								ui.Text(item.Name).Style(s.FontSize(design.FontBody), s.Width(s.Fill), s.MinWidth(0), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
 								if !l.preferences.HideResultDetails {
 									detail := item.Path
 									if item.Kind == kindUWP || item.Kind == kindAction {
 										detail = item.DetailPath
 									}
 									if detail != "" {
-										path := ui.Text(detail).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
+										path := ui.Text(detail).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill), s.MinWidth(0), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
 										path.Tooltip(resultDetailTooltip(item, detail))
 									}
 								}
 							})
-							ui.Spacer()
-							ui.Row().Style(s.Gap(design.SpaceXS)).Children(func() {
+							ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceXS), s.Align(s.Center)).Children(func() {
 								l.resultMarker(sourceIcon(item.Source), "来源："+sourceLabel(item.Source), sourceDescription(item.Source), s.Palette.Accent.Alpha(0.09))
 								l.resultMarker(kindIcon(item.Kind), "类型："+kindLabel(item.Kind), kindDescription(item.Kind), s.Palette.Text.Alpha(0.055))
 							})
@@ -307,15 +313,14 @@ func (l *launcher) view() {
 				ui.Spacer()
 				l.hint("↑↓", "选择")
 				l.hint("Enter", "打开")
-				fileResult := l.hasFileResult()
 				if l.query != "" {
 					l.hint("Esc", "清空")
 				} else {
 					l.hint("Esc", "关闭")
 				}
-				// With a file result on screen Shift+Enter explains itself better
-				// than the details toggle, which still works.
-				if fileResult {
+				// When the selected result can be located, Shift+Enter is more
+				// useful than the details toggle, which still works.
+				if l.selectedRevealable() {
 					l.hint("Shift+Enter", "定位")
 				} else {
 					detailState := "开"
@@ -351,6 +356,13 @@ func (l *launcher) everythingStatus() {
 		ui.Text(label).Style(s.FontSize(design.FontHint), s.TextColor(color), s.NoWrap(true), s.MaxLines(1))
 	})
 	chip.Tooltip("文件搜索状态；Ctrl+E 打开文件搜索设置")
+}
+
+func resultRevealLabel(item target) string {
+	if item.Kind == kindApp || item.Kind == kindUWP {
+		return "打开应用所在位置"
+	}
+	return "打开所在位置"
 }
 
 func (l *launcher) resultMarker(icon func() *ui.SVG, label, description string, background s.Color) {

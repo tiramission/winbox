@@ -1198,6 +1198,137 @@ func TestLauncherShiftEnterRevealsInsteadOfOpening(t *testing.T) {
 	}
 }
 
+func TestLauncherRevealPath(t *testing.T) {
+	cases := []struct {
+		name string
+		item target
+		want string
+	}{
+		{"shortcut uses target executable", target{Kind: kindApp, Path: "C:\\Start\\Editor.lnk", TargetPath: "C:\\Apps\\Editor\\editor.exe", Source: sourceStartMenu}, "C:\\Apps\\Editor\\editor.exe"},
+		{"broken shortcut falls back to shortcut", target{Kind: kindApp, Path: "C:\\Start\\Broken.lnk", Source: sourceStartMenu}, "C:\\Start\\Broken.lnk"},
+		{"packaged app uses package directory", target{Kind: kindUWP, Path: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo"}, "C:\\Program Files\\WindowsApps\\Foo"},
+		{"packaged shortcut uses package directory", target{Kind: kindUWP, Path: "C:\\Start\\Foo.lnk", TargetPath: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo"}, "C:\\Program Files\\WindowsApps\\Foo"},
+		{"packaged app without directory", target{Kind: kindUWP, Path: "shell:AppsFolder\\Foo!App"}, ""},
+		{"url has no location", target{Kind: kindURL, Path: "https://example.com"}, ""},
+		{"action has no location", target{Kind: kindAction, Path: "command-open-settings"}, ""},
+		{"file uses its path", target{Kind: kindFile, Path: "C:\\reports\\report.txt"}, "C:\\reports\\report.txt"},
+	}
+	for _, tc := range cases {
+		got, ok := launcherRevealPath(tc.item)
+		if tc.want == "" {
+			if ok || got != "" {
+				t.Errorf("%s: launcherRevealPath = %q, %v; want unavailable", tc.name, got, ok)
+			}
+			continue
+		}
+		if !ok || got != tc.want {
+			t.Errorf("%s: launcherRevealPath = %q, %v; want %q", tc.name, got, ok, tc.want)
+		}
+	}
+}
+
+func TestLauncherShiftEnterOpensApplicationLocation(t *testing.T) {
+	cases := []struct {
+		name string
+		item target
+		want string
+	}{
+		{
+			name: "shortcut",
+			item: target{Name: "Editor", Path: "C:\\Start\\Editor.lnk", TargetPath: "C:\\Apps\\Editor\\editor.exe", Kind: kindApp, Source: sourceStartMenu},
+			want: "C:\\Apps\\Editor\\editor.exe",
+		},
+		{
+			name: "packaged app",
+			item: target{Name: "Editor", Path: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo", Kind: kindUWP, Source: sourceAppsFolder},
+			want: "C:\\Program Files\\WindowsApps\\Foo",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+			l := launcher{preferences: &prefs, query: "editor"}
+			l.results = []target{tc.item}
+			originalOpen, originalReveal := openLauncherTarget, revealLauncherTarget
+			defer func() { openLauncherTarget, revealLauncherTarget = originalOpen, originalReveal }()
+			var opened, revealed []string
+			openLauncherTarget = func(_ windows.Handle, path string) error { opened = append(opened, path); return nil }
+			revealLauncherTarget = func(path string) error { revealed = append(revealed, path); return nil }
+			tt := ui.NewTester(l.view, 580, 354)
+			tt.Key(ui.Shift, ui.KeyEnter)
+			if len(revealed) != 1 || revealed[0] != tc.want || len(opened) != 0 {
+				t.Fatalf("Shift+Enter revealed=%v opened=%v, want revealed %q", revealed, opened, tc.want)
+			}
+		})
+	}
+}
+
+func TestLauncherContextMenuOpensApplicationLocation(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+	l := launcher{preferences: &prefs, query: "editor"}
+	l.results = []target{{Name: "Editor", Path: "C:\\Start\\Editor.lnk", TargetPath: "C:\\Apps\\Editor\\editor.exe", Kind: kindApp, Source: sourceStartMenu}}
+	originalOpen, originalReveal := openLauncherTarget, revealLauncherTarget
+	defer func() { openLauncherTarget, revealLauncherTarget = originalOpen, originalReveal }()
+	var revealed []string
+	openLauncherTarget = func(_ windows.Handle, path string) error {
+		t.Fatalf("context menu opened %q instead of locating", path)
+		return nil
+	}
+	revealLauncherTarget = func(path string) error { revealed = append(revealed, path); return nil }
+	tt := ui.NewTester(l.view, 580, 354)
+	if err := tt.RightClick("Editor"); err != nil {
+		t.Fatal(err)
+	}
+	menu := tt.Menu()
+	if len(menu) != 2 || menu[0] != "打开" || menu[1] != "打开应用所在位置" {
+		t.Fatalf("context menu = %v", menu)
+	}
+	tt.ChooseMenuItem("打开应用所在位置")
+	if len(revealed) != 1 || revealed[0] != "C:\\Apps\\Editor\\editor.exe" {
+		t.Fatalf("revealed = %v", revealed)
+	}
+}
+
+func TestLauncherLongResultKeepsBadgesVisible(t *testing.T) {
+	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
+	pathText := "C:\\Program Files\\Very Long Application Directory\\" + strings.Repeat("长目录名称", 6) + "\\app.exe"
+	l := launcher{
+		preferences: &prefs,
+		query:       "x",
+		results: []target{{
+			Name:   strings.Repeat("非常长的应用程序名称", 8),
+			Path:   pathText,
+			Kind:   kindApp,
+			Source: sourceStartMenu,
+		}},
+	}
+	tt := ui.NewTester(l.view, 580, 354)
+	tt.Frame()
+	pathBox, pathOK := tt.Find(pathText)
+	sourceBox, sourceOK := tt.Find("来源：开始菜单")
+	kindBox, kindOK := tt.Find("类型：传统应用")
+	if !pathOK || !sourceOK || !kindOK {
+		t.Fatalf("missing: path=%v source=%v kind=%v", pathOK, sourceOK, kindOK)
+	}
+	if pathBox.X+pathBox.W > sourceBox.X || sourceBox.X+sourceBox.W > kindBox.X || kindBox.X+kindBox.W > 580 {
+		t.Fatalf("badges overlap or overflow: path=[%.1f..%.1f] source=[%.1f..%.1f] kind=[%.1f..%.1f]",
+			pathBox.X, pathBox.X+pathBox.W, sourceBox.X, sourceBox.X+sourceBox.W, kindBox.X, kindBox.X+kindBox.W)
+	}
+	if n := countAccessName(tt, "Shift+Enter"); n != 1 {
+		t.Fatalf("Shift+Enter hint appears %d times, want once", n)
+	}
+}
+
+func countAccessName(tt *ui.Tester, name string) int {
+	n := 0
+	for _, info := range tt.AccessAll() {
+		if info.Name == name {
+			n++
+		}
+	}
+	return n
+}
+
 func TestEverythingHostArgs(t *testing.T) {
 	cases := []struct {
 		args    []string
