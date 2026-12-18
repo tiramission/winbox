@@ -1198,40 +1198,42 @@ func TestLauncherShiftEnterRevealsInsteadOfOpening(t *testing.T) {
 	}
 }
 
-func TestLauncherRevealPath(t *testing.T) {
+func TestLauncherRevealAction(t *testing.T) {
 	cases := []struct {
-		name string
-		item target
-		want string
+		name       string
+		item       target
+		want       string
+		openFolder bool
 	}{
-		{"shortcut uses target executable", target{Kind: kindApp, Path: "C:\\Start\\Editor.lnk", TargetPath: "C:\\Apps\\Editor\\editor.exe", Source: sourceStartMenu}, "C:\\Apps\\Editor\\editor.exe"},
-		{"broken shortcut falls back to shortcut", target{Kind: kindApp, Path: "C:\\Start\\Broken.lnk", Source: sourceStartMenu}, "C:\\Start\\Broken.lnk"},
-		{"packaged app uses package directory", target{Kind: kindUWP, Path: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo"}, "C:\\Program Files\\WindowsApps\\Foo"},
-		{"packaged shortcut uses package directory", target{Kind: kindUWP, Path: "C:\\Start\\Foo.lnk", TargetPath: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo"}, "C:\\Program Files\\WindowsApps\\Foo"},
-		{"packaged app without directory", target{Kind: kindUWP, Path: "shell:AppsFolder\\Foo!App"}, ""},
-		{"url has no location", target{Kind: kindURL, Path: "https://example.com"}, ""},
-		{"action has no location", target{Kind: kindAction, Path: "command-open-settings"}, ""},
-		{"file uses its path", target{Kind: kindFile, Path: "C:\\reports\\report.txt"}, "C:\\reports\\report.txt"},
+		{"shortcut uses target executable", target{Kind: kindApp, Path: "C:\\Start\\Editor.lnk", TargetPath: "C:\\Apps\\Editor\\editor.exe", Source: sourceStartMenu}, "C:\\Apps\\Editor\\editor.exe", false},
+		{"broken shortcut falls back to shortcut", target{Kind: kindApp, Path: "C:\\Start\\Broken.lnk", Source: sourceStartMenu}, "C:\\Start\\Broken.lnk", false},
+		{"packaged app opens package directory", target{Kind: kindUWP, Path: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo"}, "C:\\Program Files\\WindowsApps\\Foo", true},
+		{"packaged shortcut opens package directory", target{Kind: kindUWP, Path: "C:\\Start\\Foo.lnk", TargetPath: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo"}, "C:\\Program Files\\WindowsApps\\Foo", true},
+		{"packaged app without directory", target{Kind: kindUWP, Path: "shell:AppsFolder\\Foo!App"}, "", false},
+		{"url has no location", target{Kind: kindURL, Path: "https://example.com"}, "", false},
+		{"action has no location", target{Kind: kindAction, Path: "command-open-settings"}, "", false},
+		{"file uses its path", target{Kind: kindFile, Path: "C:\\reports\\report.txt"}, "C:\\reports\\report.txt", false},
 	}
 	for _, tc := range cases {
-		got, ok := launcherRevealPath(tc.item)
+		got, ok := launcherRevealAction(tc.item)
 		if tc.want == "" {
-			if ok || got != "" {
-				t.Errorf("%s: launcherRevealPath = %q, %v; want unavailable", tc.name, got, ok)
+			if ok || got.path != "" {
+				t.Errorf("%s: launcherRevealAction = %+v, %v; want unavailable", tc.name, got, ok)
 			}
 			continue
 		}
-		if !ok || got != tc.want {
-			t.Errorf("%s: launcherRevealPath = %q, %v; want %q", tc.name, got, ok, tc.want)
+		if !ok || got.path != tc.want || got.openFolder != tc.openFolder {
+			t.Errorf("%s: launcherRevealAction = %+v, %v; want %q openFolder=%v", tc.name, got, ok, tc.want, tc.openFolder)
 		}
 	}
 }
 
 func TestLauncherShiftEnterOpensApplicationLocation(t *testing.T) {
 	cases := []struct {
-		name string
-		item target
-		want string
+		name   string
+		item   target
+		want   string
+		folder bool
 	}{
 		{
 			name: "shortcut",
@@ -1239,9 +1241,10 @@ func TestLauncherShiftEnterOpensApplicationLocation(t *testing.T) {
 			want: "C:\\Apps\\Editor\\editor.exe",
 		},
 		{
-			name: "packaged app",
-			item: target{Name: "Editor", Path: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo", Kind: kindUWP, Source: sourceAppsFolder},
-			want: "C:\\Program Files\\WindowsApps\\Foo",
+			name:   "packaged app",
+			item:   target{Name: "Editor", Path: "shell:AppsFolder\\Foo!App", DetailPath: "C:\\Program Files\\WindowsApps\\Foo", Kind: kindUWP, Source: sourceAppsFolder},
+			want:   "C:\\Program Files\\WindowsApps\\Foo",
+			folder: true,
 		},
 	}
 	for _, tc := range cases {
@@ -1249,15 +1252,24 @@ func TestLauncherShiftEnterOpensApplicationLocation(t *testing.T) {
 			prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
 			l := launcher{preferences: &prefs, query: "editor"}
 			l.results = []target{tc.item}
-			originalOpen, originalReveal := openLauncherTarget, revealLauncherTarget
-			defer func() { openLauncherTarget, revealLauncherTarget = originalOpen, originalReveal }()
-			var opened, revealed []string
+			originalOpen, originalReveal, originalFolder := openLauncherTarget, revealLauncherTarget, openLauncherFolder
+			defer func() {
+				openLauncherTarget, revealLauncherTarget, openLauncherFolder = originalOpen, originalReveal, originalFolder
+			}()
+			var opened, revealed, folders []string
 			openLauncherTarget = func(_ windows.Handle, path string) error { opened = append(opened, path); return nil }
 			revealLauncherTarget = func(path string) error { revealed = append(revealed, path); return nil }
+			openLauncherFolder = func(path string) error { folders = append(folders, path); return nil }
 			tt := ui.NewTester(l.view, 580, 354)
 			tt.Key(ui.Shift, ui.KeyEnter)
-			if len(revealed) != 1 || revealed[0] != tc.want || len(opened) != 0 {
-				t.Fatalf("Shift+Enter revealed=%v opened=%v, want revealed %q", revealed, opened, tc.want)
+			if tc.folder {
+				if len(folders) != 1 || folders[0] != tc.want || len(revealed) != 0 || len(opened) != 0 {
+					t.Fatalf("Shift+Enter folders=%v revealed=%v opened=%v, want folder %q", folders, revealed, opened, tc.want)
+				}
+				return
+			}
+			if len(revealed) != 1 || revealed[0] != tc.want || len(folders) != 0 || len(opened) != 0 {
+				t.Fatalf("Shift+Enter revealed=%v folders=%v opened=%v, want revealed %q", revealed, folders, opened, tc.want)
 			}
 		})
 	}
@@ -1267,11 +1279,17 @@ func TestLauncherContextMenuOpensApplicationLocation(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
 	l := launcher{preferences: &prefs, query: "editor"}
 	l.results = []target{{Name: "Editor", Path: "C:\\Start\\Editor.lnk", TargetPath: "C:\\Apps\\Editor\\editor.exe", Kind: kindApp, Source: sourceStartMenu}}
-	originalOpen, originalReveal := openLauncherTarget, revealLauncherTarget
-	defer func() { openLauncherTarget, revealLauncherTarget = originalOpen, originalReveal }()
+	originalOpen, originalReveal, originalFolder := openLauncherTarget, revealLauncherTarget, openLauncherFolder
+	defer func() {
+		openLauncherTarget, revealLauncherTarget, openLauncherFolder = originalOpen, originalReveal, originalFolder
+	}()
 	var revealed []string
 	openLauncherTarget = func(_ windows.Handle, path string) error {
 		t.Fatalf("context menu opened %q instead of locating", path)
+		return nil
+	}
+	openLauncherFolder = func(path string) error {
+		t.Fatalf("context menu opened folder %q for a shortcut target", path)
 		return nil
 	}
 	revealLauncherTarget = func(path string) error { revealed = append(revealed, path); return nil }
@@ -1288,7 +1306,6 @@ func TestLauncherContextMenuOpensApplicationLocation(t *testing.T) {
 		t.Fatalf("revealed = %v", revealed)
 	}
 }
-
 func TestLauncherLongResultKeepsBadgesVisible(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch, Everything: config.DefaultEverything}
 	pathText := "C:\\Program Files\\Very Long Application Directory\\" + strings.Repeat("长目录名称", 6) + "\\app.exe"

@@ -253,7 +253,7 @@ func (l *launcher) view() {
 						row := ui.ButtonBase().Label(item.Name).OnClick(func() { l.activate(i) })
 						row.ContextMenu(func(m *ui.Menu) {
 							m.Item("打开").OnClick(func() { l.activate(i) })
-							if _, ok := launcherRevealPath(item); ok {
+							if _, ok := launcherRevealAction(item); ok {
 								m.Item(resultRevealLabel(item)).OnClick(func() { l.open(i, openReveal) })
 							}
 						})

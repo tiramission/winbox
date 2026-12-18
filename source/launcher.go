@@ -1,10 +1,8 @@
 package main
 
 import (
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -201,36 +199,47 @@ func (l *launcher) openFileSettings() {
 	}
 }
 
+type revealAction struct {
+	path       string
+	openFolder bool
+}
+
 // selectedRevealable reports whether Shift+Enter can locate the selected
 // result in Explorer.
 func (l *launcher) selectedRevealable() bool {
 	if l.selected < 0 || l.selected >= len(l.results) {
 		return false
 	}
-	_, ok := launcherRevealPath(l.results[l.selected])
+	_, ok := launcherRevealAction(l.results[l.selected])
 	return ok
 }
 
-// launcherRevealPath is the filesystem item Explorer should show for a
+// launcherRevealAction is the filesystem location Explorer should show for a
 // result: the target program for a traditional app shortcut, the package
 // directory for a packaged app, and the item itself for paths and files.
-func launcherRevealPath(item target) (string, bool) {
+func launcherRevealAction(item target) (revealAction, bool) {
 	switch item.Kind {
 	case kindAction, kindURL:
-		return "", false
+		return revealAction{}, false
 	case kindUWP:
-		for _, candidate := range []string{item.DetailPath, item.TargetPath, item.Path} {
+		if path, ok := localFilesystemPath(item.DetailPath); ok {
+			return revealAction{path: path, openFolder: true}, true
+		}
+		for _, candidate := range []string{item.TargetPath, item.Path} {
 			if path, ok := localFilesystemPath(candidate); ok {
-				return path, true
+				return revealAction{path: path}, true
 			}
 		}
-		return "", false
+		return revealAction{}, false
 	case kindApp:
 		if path, ok := localFilesystemPath(item.TargetPath); ok {
-			return path, true
+			return revealAction{path: path}, true
 		}
 	}
-	return localFilesystemPath(item.Path)
+	if path, ok := localFilesystemPath(item.Path); ok {
+		return revealAction{path: path}, true
+	}
+	return revealAction{}, false
 }
 
 func localFilesystemPath(value string) (string, bool) {
@@ -284,6 +293,7 @@ const (
 var (
 	openLauncherTarget   = openWithShell
 	revealLauncherTarget = revealInExplorer
+	openLauncherFolder   = openFolderInExplorer
 	copyLauncherText     = func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) }
 )
 
@@ -296,9 +306,11 @@ func openWithShell(handle windows.Handle, path string) error {
 }
 
 func revealInExplorer(path string) error {
-	cmd := exec.Command("explorer.exe", "/select,"+path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd.Start()
+	return winapi.SelectInExplorer(path)
+}
+
+func openFolderInExplorer(path string) error {
+	return openWithShell(0, path)
 }
 
 func (l *launcher) activate(index int) {
@@ -330,12 +342,16 @@ func (l *launcher) open(index int, mode openMode) {
 	var err error
 	switch mode {
 	case openReveal:
-		location, ok := launcherRevealPath(item)
+		action, ok := launcherRevealAction(item)
 		if !ok {
 			l.problem = "无法在资源管理器中定位「" + item.Name + "」。"
 			return
 		}
-		err = revealLauncherTarget(location)
+		if action.openFolder {
+			err = openLauncherFolder(action.path)
+		} else {
+			err = revealLauncherTarget(action.path)
+		}
 	case openCopy:
 		err = copyLauncherText(item.Path)
 	default:
