@@ -74,6 +74,12 @@ func FloatingView(content func()) *ui.Content {
 func themedView(content func(), floating bool) *ui.Content {
 	return ui.View(func() {
 		ctx := ui.Current()
+		if !floating {
+			// Rounded window roots draw their own surface; the implicit window
+			// root must stay transparent so no theme-colored square shows
+			// through the rounded corners.
+			ctx.Root().Style(s.Background(s.Transparent))
+		}
 		ui.Effect(func() {
 			color := accentColor.Get()
 			if !color.IsSet() && !floating {

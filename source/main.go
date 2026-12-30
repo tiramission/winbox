@@ -501,7 +501,7 @@ func (a *application) commandError(name string, err error) {
 
 func (a *application) reportCaptureError(err error) {
 	var win *mygo.Window
-	win = design.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: design.View(func() {
+	win = design.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Transparent: true, Content: design.View(func() {
 		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM), design.WindowBackground(), s.Radius(design.RadiusWindow), s.Overflow(s.Clip))
 		root.Children(func() {
 			design.Ambient()

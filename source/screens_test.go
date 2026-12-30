@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/tiramission/winbox/source/internal/config"
@@ -62,7 +63,12 @@ func TestCaptureScreens(t *testing.T) {
 	}
 	shots := map[string][]byte{}
 	shot := func(name string, view func(), width, height int, dark bool) {
-		tt := ui.NewTester(view, float32(width), float32(height))
+		tt := ui.NewTester(func() {
+			// Match the transparent implicit root that design.View gives every
+			// window, so previews show the real rounded corners.
+			ui.Current().Root().Style(style.Background(style.Transparent))
+			view()
+		}, float32(width), float32(height))
 		tt.SetDark(dark)
 		tt.Frame()
 		var buf bytes.Buffer

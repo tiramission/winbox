@@ -55,7 +55,7 @@ func run() int {
 	mygo.App.WhenReady(func() {
 		window = design.NewWindow(mygo.WindowOptions{
 			Title: action + " WinBox", Width: setupWidth, Height: height, MinWidth: setupWidth, MinHeight: height,
-			Frameless: true, Hidden: true, Content: design.View(func() {
+			Frameless: true, Hidden: true, Transparent: true, Content: design.View(func() {
 				setupView(func() *mygo.Window { return window }, request, action, configDirectory, phase)
 			}),
 		})
