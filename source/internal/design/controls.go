@@ -176,12 +176,10 @@ func Toasts() {
 	})
 }
 
+// WindowBackground paints the opaque base behind every window's aurora. The
+// windows stay transparent only around their rounded corners: they do not ask
+// Windows for Vibrancy, whose backdrop/fallback color would show as a pale
+// frame around the glass edge and separate it from the desktop.
 func WindowBackground() style.Attr {
-	vibrancy := ui.Current().Vibrancy()
-	return style.Background(func() style.Color {
-		if vibrancy.Get() {
-			return style.Palette.Background.Alpha(.78)
-		}
-		return style.Palette.Background
-	})
+	return style.Background(style.Palette.Background)
 }

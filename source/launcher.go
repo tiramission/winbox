@@ -96,7 +96,7 @@ func (l *launcher) createWindow() {
 		Title: "WinBox 快速运行", Hidden: true,
 		Width: l.width, Height: l.height,
 		MinWidth: l.width, MinHeight: launcherMinH, MaxWidth: l.width, MaxHeight: launcherMaxH,
-		Frameless: true, SkipTaskbar: true, AlwaysOnTop: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
+		Frameless: true, SkipTaskbar: true, AlwaysOnTop: true, Transparent: true, DisableResize: true,
 		Content: design.View(l.view),
 	})
 	l.window.OnClosed(func() { l.window = nil })

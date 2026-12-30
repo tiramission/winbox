@@ -31,7 +31,7 @@ func (a *application) showSettings() {
 	if a.settings == nil {
 		a.settings = design.NewWindow(mygo.WindowOptions{
 			Title: "WinBox", Width: 780, Height: 660, MinWidth: 680, MinHeight: 540,
-			Frameless: true, Transparent: true, Vibrancy: mygo.VibrancySidebar,
+			Frameless: true, Transparent: true,
 			Content: design.View(a.settingsView),
 		})
 		winapi.RoundWindow(a.settings.NativeHandle())
@@ -76,7 +76,8 @@ func (a *application) flushSettingsToast(c *ui.Context) {
 func (a *application) settingsView() {
 	c := ui.Current()
 
-	root := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), design.WindowBackground())
+	root := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), design.WindowBackground(),
+		s.Radius(design.RadiusWindow), s.Overflow(s.Clip))
 	root.OnKey(func(ev ui.KeyEvent) bool {
 		if a.recording == 0 && a.recordingHotkey == "" {
 			return false

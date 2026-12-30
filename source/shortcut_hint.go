@@ -69,7 +69,7 @@ func (hint *shortcutHint) show(key, action string) {
 	var measuredWidth int
 	window = design.NewWindow(mygo.WindowOptions{
 		Title: "WinBox 快捷键提示", Width: initialWidth, Height: height, Hidden: true,
-		Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, IgnoreMouseEvents: true,
+		Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, IgnoreMouseEvents: true, DisableResize: true,
 		Transparent: true, Content: design.View(func() {
 			design.FloatingRoot(shortcutHintRadius)
 

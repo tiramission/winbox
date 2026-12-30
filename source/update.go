@@ -163,7 +163,7 @@ func (a *application) showUpdateWindow() {
 			Width: updateWindowWidth, Height: updateWindowHeight,
 			MinWidth: updateWindowWidth, MinHeight: updateWindowHeight,
 			MaxWidth: updateWindowWidth, MaxHeight: updateWindowHeight,
-			Frameless: true, SkipTaskbar: true, Hidden: true, Transparent: true, Vibrancy: mygo.VibrancyGlass,
+			Frameless: true, SkipTaskbar: true, Hidden: true, Transparent: true, DisableResize: true,
 			Content: design.View(a.updateView),
 		})
 		a.updateWindow.OnClosed(func() { a.updateWindow = nil })
