@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -19,18 +20,9 @@ const (
 	textToolbarHeight = 43
 )
 
-var capturePanelStyle = style.Of(
-	style.Background(style.Palette.Surface),
-	style.BorderWidth(1),
-	style.BorderColor(style.Palette.Border),
-	style.Radius(10),
-)
-
 var captureToolStyle = style.Of(
 	style.Width(23), style.Height(25), style.NoShrink(true),
-	style.Align(style.Center), style.Justify(style.Center), style.Radius(5),
-	style.Hover(style.Background(style.Palette.SurfaceHover)),
-	style.Pressed(style.Background(style.Palette.SurfacePressed)),
+	style.Align(style.Center), style.Justify(style.Center), style.Radius(7),
 )
 
 func (c *capture) showActions(s *selection, at image.Point) {
@@ -65,16 +57,17 @@ func (c *capture) showActions(s *selection, at image.Point) {
 	c.raiseSelection(s)
 }
 func (c *capture) toolbarView(s *selection) {
-	ui.Current().Root().Style(style.Background(style.Transparent))
 	ui.Show(&s.confirmReselect, func() {
 		ui.Shortcut(0, ui.KeyEscape, func() { s.confirmReselect.Set(false) })
-		ui.Row().Style(capturePanelStyle, style.Width(style.Fill), style.Height(38), style.Align(style.Center),
-			style.Padding(0, 8), style.Gap(6)).Children(func() {
-			ui.Text("重新选择会清除当前标注").Style(style.FontSize(design.FontButton))
-			ui.Spacer()
-			design.Button("取消", design.ButtonGhost).OnClick(func() { s.confirmReselect.Set(false) })
-			design.Button("确认重选", design.ButtonPrimary).OnClick(func() { c.reselect(s) })
-		})
+		design.FloatingPane(design.RadiusFloating,
+			style.Of(style.Width(style.Fill), style.Height(38)),
+			style.Of(style.Height(style.Fill), style.Direction(style.Horizontal), style.Align(style.Center), style.Padding(0, 8), style.Gap(6)),
+			func() {
+				ui.Text("重新选择会清除当前标注").Style(style.FontSize(design.FontButton))
+				ui.Spacer()
+				design.Button("取消", design.ButtonGhost).OnClick(func() { s.confirmReselect.Set(false) })
+				design.Button("确认重选", design.ButtonPrimary).OnClick(func() { c.reselect(s) })
+			})
 	}, func() { c.captureTools(s) })
 }
 
@@ -133,8 +126,11 @@ func (c *capture) captureTools(s *selection) {
 			OnPointerMove(func(x, _ float32) { pointerX.Set(x) })
 		surface.Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-				ui.Row().Style(capturePanelStyle, style.Width(style.Fill), style.Height(38), style.NoShrink(true),
-					style.Padding(0, 5), style.Align(style.Center), style.Justify(style.Center), style.Gap(2)).Children(func() {
+				design.FloatingPane(design.RadiusFloating,
+					style.Of(style.Width(style.Fill), style.Height(38), style.NoShrink(true)),
+					style.Of(style.Height(style.Fill), style.Direction(style.Horizontal),
+						style.Padding(0, 5), style.Align(style.Center), style.Justify(style.Center), style.Gap(2)),
+					func() {
 					button(icons.Undo2(), "撤销标注 (Ctrl+Z)", nil, func() { c.undoAnnotation(s) }).Disabled(func() bool { s.toolbarChanges.Get(); return len(s.annotations) == 0 })
 					button(icons.Redo2(), "重做标注 (Ctrl+Shift+Z)", nil, func() { c.redoAnnotation(s) }).Disabled(func() bool { s.toolbarChanges.Get(); return len(s.redo) == 0 })
 					annotateSeparator()
@@ -160,7 +156,7 @@ func (c *capture) captureTools(s *selection) {
 						s.toolbarChanges.Get()
 						return "标注粗细 (1/2/3)：当前" + []string{"细", "中", "粗"}[s.stroke]
 					}
-					strokes := ui.ButtonBase().Label(strokeHint).Style(captureToolStyle)
+					strokes := ui.ButtonBase().Label(strokeHint).Style(captureToolStyle).Material(design.GhostGlass())
 					describe(strokes, strokeHint)
 					strokes.Children(func() {
 						ui.Box().Style(style.Width(14), style.Radius(3), style.Background(style.Palette.Text), style.Height(func() float32 {
@@ -226,13 +222,14 @@ func showToolbarHint(text func() string, pointerX func() float32) {
 		return min(float32(toolbarWidth-8), float32(math.Ceil(float64(layout.Width)))+20)
 	})
 	ui.Show(func() bool { return text() != "" }, func() {
-		ui.Box().Style(style.Position(style.Absolute), style.Bottom(2), style.Width(width),
+		pill := ui.Box().Style(style.Position(style.Absolute), style.Bottom(2), style.Width(width),
 			style.Left(func() float32 { return min(max(pointerX()-width.Get()/2, 4), toolbarWidth-width.Get()-4) }),
-			style.Padding(3, 10), style.Radius(6), style.Background(style.Palette.Text)).
-			Children(func() {
-				ui.Text(text).Style(style.FontSize(design.FontHint), style.TextColor(style.Palette.Background),
-					style.MaxLines(1), style.NoWrap(true), style.Ellipsis("…"))
-			})
+			style.Padding(3, 10), style.Radius(8))
+		pill.Material(glass.Glass{Tint: style.Palette.Text.Alpha(0.86)})
+		pill.Children(func() {
+			ui.Text(text).Style(style.FontSize(design.FontHint), style.TextColor(style.Palette.Background),
+				style.MaxLines(1), style.NoWrap(true), style.Ellipsis("…"))
+		})
 	})
 }
 
@@ -307,12 +304,13 @@ func (c *capture) keepToolbarVisible(s *selection) {
 // IME composition and Enter handling predictable.
 func (c *capture) annotateEditorRow(s *selection) {
 	editor := s.text
-	ui.Row().Style(capturePanelStyle, style.Width(style.Fill), style.Height(style.Fill), style.Padding(4),
-		style.Gap(4), style.Align(style.Center)).Children(func() {
+	design.FloatingPane(design.RadiusFloating,
+		style.Of(style.Width(style.Fill), style.Height(style.Fill)),
+		style.Of(style.Height(style.Fill), style.Direction(style.Horizontal), style.Padding(4), style.Gap(4), style.Align(style.Center)),
+		func() {
 		value := ui.NewSignal(editor.value)
-		box := ui.TextInput(value).Placeholder("输入标注文字")
-		box.Element.Label("标注文字").Style(style.Grow(1), style.MinWidth(0), style.Height(31),
-			style.Background(style.Palette.Background), style.Padding(0, 8),
+		box := design.Input(ui.TextInput(value).Placeholder("输入标注文字"))
+		box.Element.Label("标注文字").Style(style.Grow(1), style.MinWidth(0), style.Height(31), style.Padding(0, 8),
 			style.Focused(style.BorderColor(style.Palette.Accent.Alpha(.55)))).
 			FocusRingColor(style.Palette.Accent.Alpha(.55)).AutoFocus()
 		box.OnChange(func() { editor.value = value.Peek(); c.updateTextPreview(s) })
@@ -326,7 +324,7 @@ func (c *capture) annotateEditorRow(s *selection) {
 		})
 		captureOutputButton(icons.Check(), "确认文字", true, func() { c.commitText(s) }).Tooltip("确认文字 (Enter)")
 		design.IconButton(icons.X(), "取消文字 (Esc)", design.IconButtonCompact).OnClick(func() { c.finishTextEdit(s) })
-	})
+		})
 }
 
 // annotateButton is one action-bar button; selected draws an accent fill so
@@ -335,9 +333,14 @@ func annotateButton(icon *ui.SVG, label string, selected func() bool, action fun
 	button := ui.ButtonBase().Label(label).OnClick(action).
 		Style(captureToolStyle)
 	if selected != nil {
-		button.Style(style.When(selected,
-			style.Background(style.Palette.Accent.Alpha(.16)), style.BorderWidth(1),
-			style.BorderColor(style.Palette.Accent.Alpha(.3)), style.Hover(style.Background(style.Palette.Accent.Alpha(.22)))))
+		button.MaterialFunc(func() ui.Material {
+			if selected() {
+				return design.AccentGlass(0.34)
+			}
+			return design.GhostGlass()
+		})
+	} else {
+		button.Material(design.GhostGlass())
 	}
 	return button.Children(func() {
 		icon := ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted))
@@ -353,11 +356,9 @@ func captureOutputButton(icon *ui.SVG, label string, primary bool, action func()
 	tone := style.Palette.Text
 	if primary {
 		tone = style.Palette.AccentText
-		button.Style(style.Background(style.Palette.Accent), style.Hover(style.Background(style.Palette.AccentHover)),
-			style.Pressed(style.Background(style.Palette.AccentPressed)))
+		button.Material(glass.Glass{Tint: style.Palette.Accent, Interactive: true})
 	} else {
-		button.Style(style.Background(style.Palette.Accent.Alpha(.10)),
-			style.Hover(style.Background(style.Palette.Accent.Alpha(.16))))
+		button.Material(glass.Glass{Tint: style.Palette.Accent.Alpha(0.22), Interactive: true})
 	}
 	return button.Children(func() {
 		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(tone))
@@ -365,7 +366,7 @@ func captureOutputButton(icon *ui.SVG, label string, primary bool, action func()
 }
 
 func annotateSeparator() {
-	ui.Box().Style(style.Width(1), style.Height(16), style.NoShrink(true), style.Background(style.Palette.Border))
+	ui.Box().Style(style.Width(1), style.Height(16), style.NoShrink(true), style.Background(style.Palette.Text.Alpha(0.12)))
 }
 
 func captureChoiceMenu(toolbar *mygo.Window, options []string, selected int, choose func(int)) {

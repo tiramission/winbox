@@ -3,6 +3,7 @@ package main
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/icons"
 )
@@ -192,15 +193,16 @@ func (l *launcher) refreshView() {
 func (l *launcher) view() {
 	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(launcherPadding), s.Gap(launcherGap), design.WindowBackground())
 	root.Children(func() {
+		design.Ambient()
 		field := ui.Box().Style(s.Width(s.Fill), s.Height(launcherInput))
 		field.Children(func() {
-			input := ui.TextInput(&l.queryInput).Search().Placeholder(func() string {
+			input := design.Input(ui.TextInput(&l.queryInput).Search().Placeholder(func() string {
 				l.resultsRevision.Get()
 				if l.preferences.Everything.Enabled {
 					return "搜索应用、文件，或输入网址、本地路径"
 				}
 				return "搜索应用，或输入网址、本地路径"
-			})
+			}))
 			input.Element.Ref(&l.input).AutoFocus().Label("快速运行搜索").Style(s.Width(s.Fill))
 			input.OnChange(func() {
 				l.query = l.queryInput.Peek()
@@ -259,9 +261,9 @@ func (l *launcher) view() {
 						})
 						row.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.MinWidth(0), s.Height(launcherRow), s.Gap(design.SpaceM), s.Padding(design.SpaceS, design.SpaceS), s.Radius(design.RadiusControl), s.Overflow(s.Clip))
 						if i == l.selected {
-							row.Style(s.Background(s.Palette.Accent.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.28)))
+							row.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.32), Interactive: true})
 						} else {
-							row.Style(s.Hover(s.Background(s.Palette.Text.Alpha(0.05))))
+							row.Material(design.GhostGlass())
 						}
 						row.Children(func() {
 							if i == l.selected {
@@ -270,13 +272,13 @@ func (l *launcher) view() {
 							tile := ui.Box().Style(s.Width(26), s.Height(26), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
 							switch {
 							case item.Kind == kindAction && l.commandPhase != commandIdle:
-								tile.Style(s.Background(s.Palette.Accent.Alpha(0.10)))
+								tile.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.35)})
 							case item.Kind == kindAction && l.commandRunning:
-								tile.Style(s.Background(s.Palette.Success.Alpha(0.12)))
+								tile.Material(glass.Glass{Tint: s.Palette.Success.Alpha(0.45)})
 							case i == l.selected:
-								tile.Style(s.Background(s.Palette.Accent.Alpha(0.14)))
+								tile.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.30)})
 							default:
-								tile.Style(s.Background(s.Palette.Text.Alpha(0.06)))
+								tile.Material(design.ChipGlass())
 							}
 							tile.Children(func() {
 								l.itemIcon(item)
@@ -295,8 +297,8 @@ func (l *launcher) view() {
 								}
 							})
 							ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceXS), s.Align(s.Center)).Children(func() {
-								l.resultMarker(sourceIcon(item.Source), "来源："+sourceLabel(item.Source), sourceDescription(item.Source), s.Palette.Accent.Alpha(0.09))
-								l.resultMarker(kindIcon(item.Kind), "类型："+kindLabel(item.Kind), kindDescription(item.Kind), s.Palette.Text.Alpha(0.055))
+								l.resultMarker(sourceIcon(item.Source), "来源："+sourceLabel(item.Source), sourceDescription(item.Source), s.Palette.Accent.Alpha(0.30))
+								l.resultMarker(kindIcon(item.Kind), "类型："+kindLabel(item.Kind), kindDescription(item.Kind), s.Palette.Text.Alpha(0.20))
 							})
 						})
 					}
@@ -304,7 +306,7 @@ func (l *launcher) view() {
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Height(launcherFooter), s.Gap(design.SpaceL), s.Align(s.Center)).Children(func() {
 				ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
-					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Palette.Accent))
+					design.AppMark(16)
 					ui.Text("WinBox").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 					if l.preferences.Everything.Enabled {
 						l.everythingStatus()
@@ -350,7 +352,8 @@ func (l *launcher) everythingStatus() {
 			label, color = "Everything 运行中", s.Palette.Success
 		}
 	}
-	chip := ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceXS), s.Align(s.Center)).Label(label)
+	chip := ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceXS), s.Align(s.Center), s.Padding(2, 7), s.Radius(design.RadiusKeycap)).Label(label)
+	chip.Material(design.ChipGlass())
 	chip.Children(func() {
 		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true), s.Background(color))
 		ui.Text(label).Style(s.FontSize(design.FontHint), s.TextColor(color), s.NoWrap(true), s.MaxLines(1))
@@ -365,8 +368,9 @@ func resultRevealLabel(item target) string {
 	return "打开所在位置"
 }
 
-func (l *launcher) resultMarker(icon func() *ui.SVG, label, description string, background s.Color) {
-	badge := ui.Box().Style(s.Width(25), s.Height(25), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center), s.Background(background))
+func (l *launcher) resultMarker(icon func() *ui.SVG, label, description string, tint s.Color) {
+	badge := ui.Box().Style(s.Width(25), s.Height(25), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
+	badge.Material(glass.Glass{Tint: tint})
 	badge.Children(func() {
 		glyph := ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted)).Label(label)
 		glyph.Tooltip(description)
@@ -382,11 +386,7 @@ func (l *launcher) hint(key, label string) {
 
 func (l *launcher) emptyState() {
 	if !l.preferences.SearchEnabled() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
-			ui.Icon(icons.SearchX).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
-			ui.Text("所有搜索源已关闭").Style(s.FontSize(design.FontBody))
-			ui.Text("在设置里重新打开内置操作、开始菜单、打包应用、网址或路径").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
-		})
+		design.StateBlock(icons.SearchX, "所有搜索源已关闭", "在设置里重新打开内置操作、开始菜单、打包应用、网址或路径")
 		return
 	}
 	message, hint := "输入应用名称开始搜索", "也可以粘贴网址或本地路径"

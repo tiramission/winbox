@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -76,7 +77,9 @@ func setupView(window func() *mygo.Window, request setupRequest, action, configD
 	}
 	ui.Shortcut(0, ui.KeyEscape, closeWindow)
 
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), design.WindowBackground(), s.Radius(design.RadiusWindow), s.Overflow(s.Clip))
+	root.Children(func() {
+		design.Ambient()
 		setupHeader(action, phase, closeWindow)
 		ui.ScrollView().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(design.SpaceXL), s.Gap(design.SpaceM)).Children(func() {
@@ -106,10 +109,10 @@ func setupView(window func() *mygo.Window, request setupRequest, action, configD
 							design.Card("安装选项", "", func() {
 								ui.Text("安装位置").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
-									ui.TextInput(directory).Element.Label("安装位置").Style(s.Grow(1), s.MinWidth(0))
+									design.Input(ui.TextInput(directory)).Element.Label("安装位置").Style(s.Grow(1), s.MinWidth(0))
 									design.Button("浏览…", design.ButtonSecondary).Disabled(choosing).OnClick(browse)
 								})
-								ui.Checkbox(desktop, "创建桌面快捷方式")
+								design.Checkbox(desktop, "创建桌面快捷方式")
 							})
 						}
 					}
@@ -119,22 +122,24 @@ func setupView(window func() *mygo.Window, request setupRequest, action, configD
 				})
 			})
 		})
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Text.Alpha(0.08)))
 		ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceM, design.SpaceXL), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
 			ui.Spacer()
 			ui.DynamicOn(phase.Get, func(current setupPhase) {
 				switch current {
 				case setupReady:
 					design.Button("取消", design.ButtonGhost).OnClick(closeWindow)
-					ui.PrimaryButton(func() string {
+					ui.Dynamic(func() {
+						label := action
 						if clearData.Get() {
-							return "卸载并清除数据"
+							label = "卸载并清除数据"
 						}
-						return action
-					}).Disabled(choosing).OnClick(start).
-						Style(s.When(clearData.Get, s.Background(s.Palette.Danger),
-							s.TextColor(s.LightDark(s.RGB(255, 255, 255), s.RGB(24, 24, 27))),
-							s.Hover(s.Background(s.Palette.Danger)), s.Pressed(s.Background(s.Palette.Danger))))
+						button := design.Button(label, design.ButtonPrimary).Disabled(choosing).OnClick(start)
+						if clearData.Get() {
+							button.Material(glass.Glass{Tint: s.Palette.Danger, Interactive: true}).
+								Style(s.TextColor(s.RGB(255, 255, 255)))
+						}
+					})
 				case setupDone, setupPartial:
 					if request.uninstall {
 						design.Button("完成", design.ButtonPrimary).OnClick(closeWindow)
@@ -157,8 +162,8 @@ func setupView(window func() *mygo.Window, request setupRequest, action, configD
 }
 
 func setupHeader(action string, phase *ui.Signal[setupPhase], closeWindow func()) {
-	header := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL, design.SpaceXL), s.Align(s.Center),
-		s.Gap(design.SpaceM), s.Background(s.Palette.Accent.Alpha(0.1)))
+	header := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL, design.SpaceXL), s.Align(s.Center), s.Gap(design.SpaceM))
+	header.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.22)})
 	header.Children(func() {
 		design.AppMark(42)
 		design.PageTitle(action + " WinBox")
@@ -174,14 +179,14 @@ func setupUninstallOptions(directory, configDirectory string, clearData *ui.Sign
 		setupPath("安装路径", directory)
 		ui.Text("程序、开始菜单和桌面快捷方式将一并移除。").
 			Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Text.Alpha(0.08)))
 		if !filepath.IsAbs(configDirectory) {
 			setupPath("数据路径", "无法定位用户数据目录")
-			ui.Checkbox(clearData, "同时清除用户数据").Disabled(true)
+			design.Checkbox(clearData, "同时清除用户数据").Disabled(true)
 			return
 		}
 		setupPath("数据路径", filepath.Join(configDirectory, userDataFolder))
-		ui.Checkbox(clearData, "同时清除用户数据")
+		design.Checkbox(clearData, "同时清除用户数据")
 		ui.Text(func() string {
 			if clearData.Get() {
 				return "卸载成功后，将删除该目录中的设置、使用记录和 Everything 数据。"
@@ -195,9 +200,9 @@ func setupUninstallOptions(directory, configDirectory string, clearData *ui.Sign
 func setupPath(label, path string) {
 	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceXS)).Children(func() {
 		ui.Text(label).Style(s.FontSize(design.FontBody), s.FontWeight(s.Semibold))
-		ui.Text(path).Style(s.Width(s.Fill), s.MinWidth(0), s.NoWrap(false), s.Padding(design.SpaceS),
-			s.FontSize(design.FontBody), s.Background(s.Palette.Background), s.Radius(design.RadiusControl),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Selectable()
+		pathBox := ui.Text(path).Style(s.Width(s.Fill), s.MinWidth(0), s.NoWrap(false), s.Padding(design.SpaceS),
+			s.FontSize(design.FontBody), s.Radius(design.RadiusControl)).Selectable()
+		pathBox.Material(design.ChipGlass())
 	})
 }
 
@@ -207,16 +212,18 @@ func setupResult(title, description string, partial bool) {
 		glyph, tone = icons.TriangleAlert, s.Palette.Warning
 	}
 	setupStatus(title, description, func() {
-		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(17), s.Align(s.Center),
-			s.Justify(s.Center), s.Background(tone.Alpha(0.13))).Children(func() {
+		tile := ui.Box().Style(s.Width(34), s.Height(34), s.Radius(17), s.Align(s.Center), s.Justify(s.Center))
+		tile.Material(glass.Glass{Tint: tone.Alpha(0.34)})
+		tile.Children(func() {
 			ui.Icon(glyph()).Style(s.Width(17), s.Height(17), s.TextColor(tone))
 		})
 	})
 }
 
 func setupStatus(title, description string, leading func()) {
-	ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL), s.Align(s.Center), s.Gap(design.SpaceM),
-		s.Radius(design.RadiusCard), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+	card := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL), s.Align(s.Center), s.Gap(design.SpaceM), s.Radius(design.RadiusCard))
+	card.Material(design.CardGlass())
+	card.Children(func() {
 		ui.Box().Style(s.Width(34), s.Height(34), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(leading)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(design.SpaceXS)).Children(func() {
 			ui.Text(title).Style(s.FontSize(design.FontCard), s.FontWeight(s.Bold))

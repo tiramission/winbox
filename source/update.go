@@ -179,8 +179,9 @@ func (a *application) showUpdateWindow() {
 func (a *application) updateView() {
 	ui.Shortcut(0, ui.KeyEscape, a.closeUpdateWindow)
 	ui.DynamicOn(a.updateRevision.Get, func(_ uint64) {
-		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM), design.WindowBackground())
+		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM), design.WindowBackground(), s.Overflow(s.Clip), s.Radius(design.RadiusWindow))
 		root.Children(func() {
+			design.Ambient()
 			a.updateHeader()
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
 				switch a.update.phase {
@@ -231,7 +232,9 @@ func (a *application) updateView() {
 // so the wait visibly spins instead of sitting on a static icon.
 func (a *application) updateCheckingState() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
-		ui.Spinner()
+		tile := ui.Box().Style(s.Width(44), s.Height(44), s.Radius(22), s.Align(s.Center), s.Justify(s.Center))
+		tile.Material(design.ChipGlass())
+		tile.Children(func() { ui.Spinner() })
 		ui.Text("正在检查更新…").Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text))
 		ui.Text("当前版本 "+appVersion).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 	})
@@ -242,7 +245,11 @@ func (a *application) updateCheckingState() {
 // dialog instead of forcing the window to grow.
 func (a *application) updateState(icon func() *ui.SVG, title, hint string) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
-		ui.Icon(icon).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+		tile := ui.Box().Style(s.Width(44), s.Height(44), s.Radius(22), s.Align(s.Center), s.Justify(s.Center))
+		tile.Material(design.ChipGlass())
+		tile.Children(func() {
+			ui.Icon(icon).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted))
+		})
 		ui.Text(title).Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text))
 		ui.Text(hint).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
 	})
@@ -272,7 +279,11 @@ func (a *application) updateDetails() {
 		})
 		ui.Text("发行说明").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 		ui.ScrollView().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
-			markdown.View(a.update.notes, nil)
+			notes := ui.Box().Style(s.Width(s.Fill), s.Padding(design.SpaceS, design.SpaceM), s.Radius(design.RadiusControl))
+			notes.Material(design.CardGlass())
+			notes.Children(func() {
+				markdown.View(a.update.notes, nil)
+			})
 		})
 	})
 }
@@ -283,17 +294,21 @@ func (a *application) updateProgress() {
 		value = float64(a.update.downloaded) / float64(a.update.size)
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
-		ui.Icon(icons.Download()).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+		tile := ui.Box().Style(s.Width(44), s.Height(44), s.Radius(22), s.Align(s.Center), s.Justify(s.Center))
+		tile.Material(design.ChipGlass())
+		tile.Children(func() { ui.Icon(icons.Download()).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted)) })
 		ui.Text("正在下载 v"+a.update.version).Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text))
 		ui.Text(formatBytes(a.update.downloaded)+" / "+formatBytes(a.update.size)).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
-		ui.ProgressBar(value).Style(s.Width(s.Fill))
+		design.Progress(value).Style(s.Width(s.Fill))
 		ui.Text("下载完成后可以立即重启升级").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
 func (a *application) updateReadyView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(design.SpaceS)).Children(func() {
-		ui.Icon(icons.Check()).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+		tile := ui.Box().Style(s.Width(44), s.Height(44), s.Radius(22), s.Align(s.Center), s.Justify(s.Center))
+		tile.Material(design.ChipGlass())
+		tile.Children(func() { ui.Icon(icons.Check()).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted)) })
 		ui.Text("更新已下载").Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.Text))
 		ui.Text("重启 WinBox 后完成升级").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))
 		ui.Text("新版本 v"+a.update.version).Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted))

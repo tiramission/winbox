@@ -25,6 +25,8 @@ var previewGroups = []struct {
 	{"设置 · 快速运行", "搜索源五个开关与结果数量", []string{"settings-launcher", "settings-launcher-dark"}},
 	{"设置 · 截图贴图", "启用、快捷键、放大镜", []string{"settings-capture", "settings-capture-dark"}},
 	{"设置 · 关于与更新", "版本与自动检查", []string{"settings-about", "settings-about-dark"}},
+	{"设置 · 其余页面", "文件搜索、快捷键管理、托盘菜单、应用列表、右键菜单的玻璃卡片、分段控件与行内按钮", []string{"settings-files", "settings-files-dark", "settings-hotkeys", "settings-tray", "settings-apps", "settings-apps-dark", "settings-contextmenu"}},
+	{"截图工具栏", "选区标注栏：玻璃面板、工具按钮、色板与提示", []string{"capture-toolbar", "capture-toolbar-dark"}},
 	{"首次引导", "两个快捷键与常用按键", []string{"guide", "guide-dark"}},
 	{"更新窗口", "已是最新、有新版本、已下载", []string{"update-2", "update-3", "update-3-dark", "update-6"}},
 }
@@ -89,10 +91,13 @@ func TestCaptureScreens(t *testing.T) {
 			shot(sample.name+suffix, l.view, 660, l.preferredHeight(), dark)
 		}
 		a := application{preferences: prefs}
-		for _, category := range []string{categoryGeneral, categoryLauncher, categoryCapture, categoryAbout} {
+		for _, category := range []string{categoryGeneral, categoryLauncher, categoryFiles, categoryCapture, categoryHotkeys, categoryTray, categoryApps, categoryContextMenu, categoryAbout} {
 			a.settingsState.Category = category
 			shot("settings-"+category+suffix, a.settingsView, 780, 660, dark)
 		}
+		c := &capture{}
+		sel := &selection{}
+		shot("capture-toolbar"+suffix, func() { c.toolbarView(sel) }, toolbarWidth, toolbarHeight, dark)
 		guideApp := application{preferences: prefs}
 		shot("guide"+suffix, func() { guideApp.guideView(func() {}) }, 500, 580, dark)
 		for _, phase := range []updatePhase{updateChecking, updateLatest, updateAvailable, updateFailed, updateReady} {

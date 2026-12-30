@@ -45,12 +45,14 @@ func (c *capture) showCaptureModes(s *selection, monitor image.Rectangle) {
 				windowMode := ui.NewMemo(func() bool { s.modeChanges.Get(); return s.pickWindow })
 				displayMode := ui.NewMemo(func() bool { s.modeChanges.Get(); return s.pickDisplay })
 				busy := func() bool { s.modeChanges.Get(); return s.windowBusy }
-				ui.Row().Style(capturePanelStyle, style.Width(style.Fill), style.Height(captureModeHeight),
-					style.NoShrink(true), style.Padding(4), style.Gap(3), style.Align(style.Center)).Children(func() {
-					captureModeButton(icons.Crop(), "区域截图", func() bool { return !windowMode.Get() && !displayMode.Get() }, busy, func() { c.setCaptureMode(s, false) })
-					captureModeButton(icons.Maximize(), "全屏截图", displayMode.Get, busy, func() { c.pickFullScreen(s, monitor) })
-					captureModeButton(icons.AppWindow(), "窗口截图", windowMode.Get, busy, func() { c.setCaptureMode(s, true) })
-				})
+				design.FloatingPane(design.RadiusFloating,
+					style.Of(style.Width(style.Fill), style.Height(captureModeHeight), style.NoShrink(true)),
+					style.Of(style.Height(style.Fill), style.Direction(style.Horizontal), style.Padding(4), style.Gap(3), style.Align(style.Center)),
+					func() {
+						captureModeButton(icons.Crop(), "区域截图", func() bool { return !windowMode.Get() && !displayMode.Get() }, busy, func() { c.setCaptureMode(s, false) })
+						captureModeButton(icons.Maximize(), "全屏截图", displayMode.Get, busy, func() { c.pickFullScreen(s, monitor) })
+						captureModeButton(icons.AppWindow(), "窗口截图", windowMode.Get, busy, func() { c.setCaptureMode(s, true) })
+					})
 				ui.Show(windowMode, func() {
 					ui.Box().Style(style.Height(captureWindowListGap), style.NoShrink(true))
 					c.captureWindowList(s, monitor, busy)
@@ -80,7 +82,10 @@ func (c *capture) captureWindowList(s *selection, monitor image.Rectangle, busy 
 		s.modeChanges.Get()
 		return s.windowOptions
 	}
-	ui.Column().Style(capturePanelStyle, style.Width(style.Fill)).Children(func() {
+	design.FloatingPane(design.RadiusFloating,
+		style.Of(style.Width(style.Fill)),
+		style.Of(style.Direction(style.Vertical)),
+		func() {
 		ui.Row().Style(style.Width(style.Fill), style.Height(captureWindowListHeader), style.NoShrink(true),
 			style.Align(style.Center), style.Padding(0, 8, 0, 10)).Children(func() {
 			ui.Text("选择窗口").Style(style.FontSize(design.FontButton), style.FontWeight(style.Bold), style.Grow(1))
@@ -117,7 +122,7 @@ func (c *capture) captureWindowList(s *selection, monitor image.Rectangle, busy 
 					})
 				})
 		})
-		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.NoShrink(true), style.Background(style.Palette.Border))
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.NoShrink(true), style.Background(style.Palette.Text.Alpha(0.08)))
 		ui.Box().Style(style.Width(style.Fill), style.Height(captureWindowListStatus-1), style.Padding(0, 10),
 			style.Justify(style.Center)).Children(func() {
 			ui.Text(func() string {
@@ -153,7 +158,10 @@ func (c *capture) pickFullScreen(s *selection, monitor image.Rectangle) {
 }
 
 func (c *capture) captureDisplayList(s *selection) {
-	ui.Column().Style(capturePanelStyle, style.Width(style.Fill)).Children(func() {
+	design.FloatingPane(design.RadiusFloating,
+		style.Of(style.Width(style.Fill)),
+		style.Of(style.Direction(style.Vertical)),
+		func() {
 		ui.Text("选择显示器").Style(style.Width(style.Fill), style.Height(captureWindowListHeader),
 			style.Padding(8, 10, 0), style.FontSize(design.FontButton), style.FontWeight(style.Bold))
 		ui.ScrollView().Style(style.Width(style.Fill), style.Height(min(6, len(s.frames))*captureWindowRowHeight)).
@@ -187,12 +195,15 @@ func (c *capture) captureDisplayList(s *selection) {
 
 func captureModeButton(icon *ui.SVG, label string, selected, disabled func() bool, action func()) {
 	button := design.Button("", design.ButtonGhost).Label(label).
-		Style(style.Grow(1), style.Height(32), style.Padding(0, 6), style.Radius(6), style.Gap(5)).
+		Style(style.Grow(1), style.Height(32), style.Padding(0, 6), style.Radius(8), style.Gap(5)).
 		Disabled(disabled).OnClick(action)
 	if selected != nil {
-		button.Style(style.When(selected, style.Background(style.Palette.Accent.Alpha(.13)), style.BorderWidth(1),
-			style.BorderColor(style.Palette.Accent.Alpha(.26)),
-			style.Hover(style.Background(style.Palette.Accent.Alpha(.19)))))
+		button.MaterialFunc(func() ui.Material {
+			if selected() {
+				return design.AccentGlass(0.32)
+			}
+			return design.GhostGlass()
+		})
 	}
 	button.Children(func() {
 		glyph := ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted))

@@ -71,7 +71,7 @@ func (hint *shortcutHint) show(key, action string) {
 		Title: "WinBox 快捷键提示", Width: initialWidth, Height: height, Hidden: true,
 		Frameless: true, AlwaysOnTop: true, SkipTaskbar: true, IgnoreMouseEvents: true,
 		Transparent: true, Content: design.View(func() {
-			ui.Current().Root().Style(s.Background(s.Transparent))
+			design.FloatingRoot(shortcutHintRadius)
 
 			// Measure both lines before laying them out, so the card hugs its
 			// content instead of leaving a wide empty half.
@@ -103,11 +103,7 @@ func (hint *shortcutHint) show(key, action string) {
 				s.Padding(0, shortcutHintInset),
 				s.Radius(shortcutHintRadius),
 			)
-			card.Style(
-				s.Background(s.Palette.Background),
-				s.BorderWidth(1),
-				s.BorderColor(s.Palette.Text.Alpha(0.12)),
-			)
+			card.Material(design.FloatingGlass())
 			card.Children(func() {
 				// The accent mark identifies WinBox without an app icon and
 				// anchors the two lines beside it.

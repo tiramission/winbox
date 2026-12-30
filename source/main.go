@@ -502,9 +502,15 @@ func (a *application) commandError(name string, err error) {
 func (a *application) reportCaptureError(err error) {
 	var win *mygo.Window
 	win = design.NewWindow(mygo.WindowOptions{Title: "截图失败", Width: 420, Height: 180, Frameless: true, Content: design.View(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM)).Children(func() {
+		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL), s.Gap(design.SpaceM), design.WindowBackground(), s.Radius(design.RadiusWindow), s.Overflow(s.Clip))
+		root.Children(func() {
+			design.Ambient()
 			design.WindowHeader("截图失败", func() { win.Close() })
-			ui.Text("无法捕获桌面。"+err.Error()).Style(s.FontSize(design.FontHint), s.NoWrap(false))
+			card := ui.Box().Style(s.Width(s.Fill), s.Padding(design.SpaceM), s.Radius(design.RadiusControl))
+			card.Material(design.CardGlass())
+			card.Children(func() {
+				ui.Text("无法捕获桌面。" + err.Error()).Style(s.FontSize(design.FontHint), s.NoWrap(false))
+			})
 		})
 	})})
 	winapi.RoundWindow(win.NativeHandle())

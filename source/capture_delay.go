@@ -44,7 +44,7 @@ func (c *capture) startDelay(s *selection, seconds int) {
 		Title: "延时截图", Width: width, Height: height, Frameless: true, Hidden: true,
 		Transparent: true, AlwaysOnTop: true, SkipTaskbar: true,
 		Content: design.FloatingView(func() {
-			ui.Current().Root().Style(style.Background(style.Transparent))
+			design.FloatingRoot(design.RadiusFloating)
 			ui.Shortcut(0, ui.KeyEscape, func() { c.cancelDelay(s) })
 			for _, option := range []struct {
 				key     ui.Key
@@ -52,8 +52,8 @@ func (c *capture) startDelay(s *selection, seconds int) {
 			}{{ui.Key1, 1}, {ui.Key3, 3}, {ui.Key5, 5}} {
 				ui.Shortcut(ui.Shift, option.key, func() { c.resetDelay(s, delay, option.seconds) })
 			}
-			ui.Column().Style(capturePanelStyle, style.Width(style.Fill), style.Height(style.Fill),
-				style.Padding(6, 10), style.Gap(4)).Children(func() {
+			design.GlassFace(style.Of(style.Width(style.Fill), style.Height(style.Fill), style.Direction(style.Vertical),
+				style.Padding(6, 10), style.Gap(4)), func() {
 				name := "当前选区"
 				if s.windowTarget != 0 {
 					name = "当前窗口"

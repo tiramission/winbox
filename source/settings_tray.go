@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/tiramission/winbox/source/internal/icons"
@@ -96,7 +97,7 @@ func (a *application) trayEntriesView() {
 	}, nil)
 	settingsRecords(categoryTray, func() {
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
-			ui.TextInput(&a.trayState.query).Search().Placeholder("搜索文件名或路径").Element.Label("搜索托盘记录").Style(s.Grow(1), s.MinWidth(0))
+			design.Input(ui.TextInput(&a.trayState.query).Search().Placeholder("搜索文件名或路径")).Element.Label("搜索托盘记录").Style(s.Grow(1), s.MinWidth(0))
 			ui.DynamicOn(a.settingsRevision.Get, func(_ uint64) {
 				stale := a.staleTrayCount(a.trayState.entries)
 				label := "清理无效记录"
@@ -156,17 +157,33 @@ func (a *application) trayEntriesView() {
 			})
 		})
 	})
-	ui.AlertDialog(&a.trayState.confirmFiltered, "清理已过滤项？", func() string {
-		a.trayState.confirmFiltered.Get()
-		pending := a.trayState.pendingFiltered
-		return fmt.Sprintf("将删除当前筛选命中的 %d 条托盘图标记录，其中 %d 条有效。相关托盘显示偏好可能丢失，应用不会被卸载。", len(pending), len(pending)-a.staleTrayCount(pending))
-	}, ui.AlertButton{Label: "取消", OnClick: func() {
-		a.trayState.pendingFiltered = nil
-	}}, ui.AlertButton{Label: "确认清理", Destructive: true, OnClick: func() {
-		pending := a.trayState.pendingFiltered
-		a.trayState.pendingFiltered = nil
-		a.removeTrayEntries(pending, "筛选记录")
-	}})
+	ui.DialogBase(&a.trayState.confirmFiltered, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.28)))
+		panel.Style(s.Width(360), s.Direction(s.Vertical), s.Padding(design.SpaceL+4), s.Gap(design.SpaceM), s.Radius(design.RadiusCard)).
+			Material(glass.Glass{Clarity: 0.2})
+		panel.Children(func() {
+			ui.Text("清理已过滤项？").Style(s.FontSize(design.FontCard), s.FontWeight(s.Bold))
+			ui.Text(func() string {
+				a.trayState.confirmFiltered.Get()
+				pending := a.trayState.pendingFiltered
+				return fmt.Sprintf("将删除当前筛选命中的 %d 条托盘图标记录，其中 %d 条有效。相关托盘显示偏好可能丢失，应用不会被卸载。", len(pending), len(pending)-a.staleTrayCount(pending))
+			}).Style(s.FontSize(design.FontBody), s.TextColor(s.Palette.TextMuted), s.NoWrap(false))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(design.SpaceS), s.Justify(s.End)).Children(func() {
+				design.Button("取消", design.ButtonGhost).OnClick(func() {
+					a.trayState.pendingFiltered = nil
+					a.trayState.confirmFiltered.Set(false)
+				})
+				confirm := design.Button("确认清理", design.ButtonPrimary).OnClick(func() {
+					pending := a.trayState.pendingFiltered
+					a.trayState.pendingFiltered = nil
+					a.trayState.confirmFiltered.Set(false)
+					a.removeTrayEntries(pending, "筛选记录")
+				})
+				confirm.Material(glass.Glass{Tint: s.Palette.Danger, Interactive: true}).
+					Style(s.TextColor(s.RGB(255, 255, 255)))
+			})
+		})
+	})
 	ui.Watch(a.trayState.confirmFiltered.Get, func(open, _ bool) {
 		if !open {
 			a.trayState.pendingFiltered = nil

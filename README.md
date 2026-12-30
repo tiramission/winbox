@@ -7,7 +7,7 @@
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go)
 ![License](https://img.shields.io/github/license/tiramission/winbox)
 
-WinBox 是一款面向 Windows 11 x64 的托盘工具，提供快速运行、文件搜索和截图贴图。界面使用纯 Go 与 MyGo 原生控件绘制，默认跟随 Windows 浅色或深色外观。
+WinBox 是一款面向 Windows 11 x64 的托盘工具，提供快速运行、文件搜索和截图贴图。界面使用纯 Go 与 MyGo 原生控件绘制，采用 MyGo `glass` 插件的 Liquid Glass 液态玻璃设计（玻璃材质、极光底衬与滚动边缘），默认跟随 Windows 浅色或深色外观。
 
 ## 功能
 
@@ -125,7 +125,7 @@ go tool mygo build -platform windows/amd64
 - `source/update.go`、`guide.go`：更新窗口与首次启动引导。
 - `source/internal/apps`：开始菜单、桌面快捷方式与打包应用索引。
 - `source/internal/everything`：便携 Everything 的下载校验、ES 查询与提权宿主。
-- `source/internal/design`：间距、字号、键帽、阴影与材质。
+- `source/internal/design`：间距、字号、液态玻璃材质、主题与共用控件。
 - `source/internal/winapi`：截屏、窗口捕获、图标提取、托盘记录与开机启动等 Win32 封装。
 - `source/internal/config`：设置类型、默认值与原子读写。
 

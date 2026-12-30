@@ -124,7 +124,7 @@ func (a *application) contextMenuView() {
 	}, nil)
 	settingsRecords(categoryContextMenu, func() {
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
-			ui.TextInput(&state.query).Search().Placeholder("搜索名称、发布者或菜单项").Element.Label("搜索右键菜单打包应用").Style(s.Grow(1), s.MinWidth(0))
+			design.Input(ui.TextInput(&state.query).Search().Placeholder("搜索名称、发布者或菜单项")).Element.Label("搜索右键菜单打包应用").Style(s.Grow(1), s.MinWidth(0))
 			design.IconButton(icons.RefreshCw(), "刷新右键菜单应用", design.IconButtonPlain).Style(s.NoShrink(true)).
 				Disabled(func() bool { a.settingsRevision.Get(); return state.loading }).OnClick(a.loadContextMenu)
 		})
@@ -253,10 +253,10 @@ func (a *application) toggleContextMenuPreview(pkg contextmenu.Package) {
 }
 
 func (a *application) contextMenuPreviewPanel(preview *contextMenuPreview) {
-	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceS),
-		s.Padding(design.SpaceS, design.SpaceM, design.SpaceM, design.SpaceM),
-		s.Background(s.Palette.Background), s.Radius(design.RadiusControl),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.7))).Children(func() {
+	panel := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceS),
+		s.Padding(design.SpaceS, design.SpaceM, design.SpaceM, design.SpaceM), s.Radius(design.RadiusCard))
+	panel.Material(design.CardGlass())
+	panel.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
 			ui.Text("菜单项预览").Style(s.FontSize(design.FontHint), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 			ui.Spacer()

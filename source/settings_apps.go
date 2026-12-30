@@ -108,8 +108,8 @@ func (a *application) appListView() {
 	}, nil)
 	settingsRecords(categoryApps, func() {
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(design.SpaceS)).Children(func() {
-			ui.TextInput(&state.query).Search().Placeholder("搜索名称或发布者").Element.Label("搜索应用").Style(s.Grow(1), s.MinWidth(0))
-			ui.Segmented(&state.filter, "全部", "系统", "用户").Element.Label("安装来源").Style(s.AlignSelf(s.Center), s.NoShrink(true))
+			design.Input(ui.TextInput(&state.query).Search().Placeholder("搜索名称或发布者")).Element.Label("搜索应用").Style(s.Grow(1), s.MinWidth(0))
+			design.Segmented(&state.filter, "全部", "系统", "用户").Element.Label("安装来源").Style(s.AlignSelf(s.Center), s.NoShrink(true))
 			design.IconButton(icons.RefreshCw(), "刷新应用列表", design.IconButtonPlain).Style(s.NoShrink(true)).
 				Disabled(func() bool { a.settingsRevision.Get(); return state.loading }).OnClick(a.loadApps)
 		})

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/tiramission/winbox/source/internal/design"
@@ -258,7 +259,7 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 				return true
 			})
 			ui.Show(&pin.through, func() {
-				ui.Row().Style(style.Position(style.Absolute), style.Top(4), style.Right(4), style.Align(style.Center), style.Justify(style.Center), style.Gap(4), style.Padding(0, 5), style.Radius(design.RadiusKeycap), style.Background(style.Palette.Background), style.Height(22)).Children(func() {
+				ui.Row().Style(style.Position(style.Absolute), style.Top(4), style.Right(4), style.Align(style.Center), style.Justify(style.Center), style.Gap(4), style.Padding(0, 5), style.Radius(design.RadiusKeycap), style.Height(22)).Material(glass.Glass{Tint: style.Palette.Surface.Alpha(0.8)}).Children(func() {
 					ui.Icon(icons.EyeOff()).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.Accent))
 					ui.Textf("%d", pin.id).Style(style.FontSize(design.FontKeycap))
 				})
@@ -266,7 +267,7 @@ func (c *capture) showPin(pixels image.Image, region image.Rectangle, transparen
 				ui.Show(func() bool { return hovered.Get() || zoomLabel.Get() != "" }, func() {
 					ui.Row().Style(style.Position(style.Absolute), style.Top(4), style.Right(4), style.Gap(design.SpaceXS)).Children(func() {
 						ui.Show(func() bool { return zoomLabel.Get() != "" }, func() {
-							box := ui.Box().Style(style.Padding(5, 2), style.Radius(design.RadiusKeycap), style.Background(style.RGBA(26, 24, 21, 200.0/255)))
+							box := ui.Box().Style(style.Padding(5, 2), style.Radius(design.RadiusKeycap)).Material(glass.Glass{Tint: style.RGBA(26, 24, 21, 0.82)})
 							box.Children(func() {
 								ui.Text(&zoomLabel).Style(style.FontSize(design.FontKeycap), style.TextColor(style.RGB(255, 255, 255)))
 							})

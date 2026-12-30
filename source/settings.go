@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/tiramission/winbox/source/internal/config"
@@ -101,11 +102,8 @@ func (a *application) settingsView() {
 		return true
 	})
 	root.Children(func() {
+		design.Ambient()
 		a.settingsSidebar()
-		// One hairline runs the height of the window between navigation and
-		// page. A bar laid across both columns is what made the old header
-		// look detached from the sidebar under it.
-		ui.Box().Style(s.Width(1), s.Height(s.Fill), s.NoShrink(true), s.Background(s.Palette.Border))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 			ui.DynamicOn(func() string {
 				a.settingsRevision.Get()
@@ -135,7 +133,9 @@ var settingsSections = []struct {
 // rather than in a bar across the window, so the page beside it can start at
 // the top edge and the two columns stay distinct surfaces.
 func (a *application) settingsSidebar() {
-	side := ui.Column().Style(s.Width(settingsSidebarWidth), s.Height(s.Fill), s.NoShrink(true), s.Background(s.Palette.Text.Alpha(0.035)))
+	side := ui.Column().Style(s.Width(settingsSidebarWidth), s.Height(s.Fill), s.NoShrink(true),
+		s.Radius(0, design.RadiusWindow, design.RadiusWindow, 0))
+	side.Material(design.PaneGlass())
 	side.Children(func() {
 		bar := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(design.SpaceS))
 		bar.Style(s.Padding(design.SpaceXL, design.SpaceL, design.SpaceM, design.SpaceL))
@@ -145,7 +145,8 @@ func (a *application) settingsSidebar() {
 		})
 		bar.DragWindow()
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, design.SpaceM, design.SpaceS, design.SpaceM)).Children(func() {
-			ui.TextInput(&a.settingsState.Query).Search().Placeholder("搜索设置").Element.Label("搜索设置").Style(s.Width(s.Fill), s.MinWidth(0))
+			search := design.Input(ui.TextInput(&a.settingsState.Query).Search().Placeholder("搜索设置"))
+			search.Element.Label("搜索设置").Style(s.Width(s.Fill), s.MinWidth(0))
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Padding(0, design.SpaceS, design.SpaceM, design.SpaceS), s.Gap(2)).Children(func() {
 			// A search spans every category, so none of them is the open page.
@@ -198,9 +199,9 @@ func (a *application) settingsCategory(categories []settingsCategory) string {
 	return ""
 }
 
-// settingsContent is the page beside the navigation: a title row with the
-// close button, a hairline under it, and the rows of the selected category or
-// the matches of the search in a scrolling body.
+// settingsContent is the page beside the navigation: a floating glass title bar
+// over the content, a scroll edge under it, and the rows of the selected
+// category or the matches of the search scrolling beneath.
 func (a *application) settingsContent() {
 	categories := a.settingsCategories()
 	query := strings.TrimSpace(a.settingsState.Query.Peek())
@@ -215,44 +216,46 @@ func (a *application) settingsContent() {
 			}
 		}
 	}
-	header := ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Height(56), s.Align(s.Center), s.Gap(design.SpaceS))
-	header.Style(s.Padding(0, design.SpaceL, 0, design.SpaceXL))
-	header.Children(func() {
-		ui.Box().Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Radius(design.RadiusCard),
-			s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent.Alpha(0.13))).Children(func() {
-			ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.Accent))
-		})
-		ui.Text(title).Style(s.FontSize(design.FontTitle), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		ui.Spacer()
-		design.IconButton(icons.X(), "关闭设置", design.IconButtonCompact).OnClick(func() { a.settings.Close() })
-	})
-	header.DragWindow()
-	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.NoShrink(true), s.Background(s.Palette.Border))
-	if query == "" {
-		switch selected {
-		case categoryTray:
+	ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+		switch {
+		case query == "" && selected == categoryTray:
 			a.trayEntriesView()
-			return
-		case categoryApps:
+		case query == "" && selected == categoryApps:
 			a.appListView()
-			return
-		case categoryContextMenu:
+		case query == "" && selected == categoryContextMenu:
 			a.contextMenuView()
-			return
+		default:
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
+				ui.Column().Key(query+"|"+selected).Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(80, design.SpaceXL, design.SpaceXL, design.SpaceXL), s.Gap(design.SpaceXL)).Children(func() {
+					if query != "" {
+						ui.DynamicOn(a.settingsRevision.Get, func(_ uint64) { a.settingsResults(a.settingsCategories(), query) })
+						return
+					}
+					for categoryIndex, category := range categories {
+						if category.ID == selected {
+							ui.DynamicOn(a.settingsRevision.Get, func(_ uint64) { a.settingsGroups(a.settingsCategories()[categoryIndex].Groups) })
+						}
+					}
+				})
+			})
 		}
-	}
-	ui.ScrollView().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
-		ui.Column().Key(query+"|"+selected).Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(design.SpaceXL, design.SpaceXL, design.SpaceXL, design.SpaceXL), s.Gap(design.SpaceXL)).Children(func() {
-			if query != "" {
-				ui.DynamicOn(a.settingsRevision.Get, func(_ uint64) { a.settingsResults(a.settingsCategories(), query) })
-				return
-			}
-			for categoryIndex, category := range categories {
-				if category.ID == selected {
-					ui.DynamicOn(a.settingsRevision.Get, func(_ uint64) { a.settingsGroups(a.settingsCategories()[categoryIndex].Groups) })
-				}
-			}
+		// Content scrolls under the glass title bar, softening into the backdrop
+		// as it reaches the edge.
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(76)).Material(glass.ScrollEdge{})
+		header := ui.Row().Style(s.Position(s.Absolute), s.Top(12), s.Left(16), s.Right(16), s.Height(48),
+			s.Align(s.Center), s.Gap(design.SpaceS), s.Padding(0, design.SpaceM), s.Radius(design.RadiusFloating))
+		header.Material(glass.Glass{Clarity: 0.3})
+		header.Children(func() {
+			tile := ui.Box().Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
+			tile.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.34)})
+			tile.Children(func() {
+				ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.Accent))
+			})
+			ui.Text(title).Style(s.FontSize(design.FontTitle), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			ui.Spacer()
+			design.IconButton(icons.X(), "关闭设置", design.IconButtonCompact).OnClick(func() { a.settings.Close() })
 		})
+		header.DragWindow()
 	})
 }
 
@@ -328,7 +331,10 @@ func (a *application) settingsCard(title string, items []settingsItem) {
 }
 
 func settingsRowsCard() ui.Element {
-	return ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(design.RadiusCard), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: s.Palette.Text.Alpha(0.05)}), s.Padding(0, design.SpaceL))
+	rows := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(design.RadiusCard), s.Padding(0, design.SpaceL))
+	rows.Material(design.CardGlass())
+	rows.Style(s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: s.Palette.Text.Alpha(0.05)}))
+	return rows
 }
 
 func settingsRowDivider() {
@@ -337,7 +343,7 @@ func settingsRowDivider() {
 
 func settingsRecords(category string, toolbar, rows func()) {
 	ui.Column().Key(category).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(design.SpaceS), s.Padding(design.SpaceXL, design.SpaceXL, design.SpaceM)).Children(toolbar)
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(design.SpaceS), s.Padding(78, design.SpaceXL, design.SpaceM)).Children(toolbar)
 		ui.ScrollView().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, design.SpaceXL, design.SpaceXL)).Children(rows)
 		})
@@ -351,7 +357,9 @@ func settingsRecordRow(name, detail, status, hint string, icon *ui.Bitmap, fallb
 	}
 	row := ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(54), s.Padding(design.SpaceS, 0), s.Align(s.Center), s.Gap(design.SpaceM))
 	row.Children(func() {
-		ui.Box().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(design.RadiusControl), s.Background(s.Palette.Text.Alpha(0.05)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		tile := ui.Box().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
+		tile.Material(design.ChipGlass())
+		tile.Children(func() {
 			if icon != nil {
 				ui.Image(icon).Style(s.Width(20), s.Height(20))
 			} else {
@@ -387,7 +395,8 @@ func (a *application) settingsItem(item settingsItem) {
 
 	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(design.SpaceL), s.Padding(design.SpaceM, 0)).Children(func() {
 		if item.Leading != nil {
-			badge := ui.Box().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent.Alpha(0.08)))
+			badge := ui.Box().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
+			badge.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.30)})
 			badge.Children(func() { item.Leading() })
 		}
 		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {

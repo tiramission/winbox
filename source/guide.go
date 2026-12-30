@@ -36,8 +36,10 @@ func (a *application) showGuide() {
 // guideView is the first-run window: what WinBox does, the two shortcuts, the
 // keys worth knowing, and a way into the settings page.
 func (a *application) guideView(close func()) {
-
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(design.SpaceL, design.SpaceL, design.SpaceL, design.SpaceL), s.Gap(design.SpaceM)).Children(func() {
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), design.WindowBackground(), s.Padding(design.SpaceL, design.SpaceL, design.SpaceL, design.SpaceL), s.Gap(design.SpaceM))
+	root.Style(s.Overflow(s.Clip), s.Radius(design.RadiusWindow))
+	root.Children(func() {
+		design.Ambient()
 		a.guideTitleBar(close)
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, design.SpaceXS, 0, 0), s.Gap(design.SpaceS)).Children(func() {
 			design.PageTitle("欢迎使用 WinBox")
@@ -57,7 +59,7 @@ func (a *application) guideView(close func()) {
 			})
 		})
 		ui.Spacer()
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Text.Alpha(0.08)))
 		ui.Row().Style(s.Width(s.Fill), s.Gap(design.SpaceS), s.Align(s.Center), s.Padding(0, design.SpaceXS, 0, 0)).Children(func() {
 			ui.Text("WinBox 常驻托盘，右键图标可以打开菜单").Style(s.FontSize(design.FontHint), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
 			ui.Spacer()

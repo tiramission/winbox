@@ -240,7 +240,7 @@ func (a *application) fileComponentControls(index int) {
 	ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
 		switch state.State {
 		case everything.StateDownloading:
-			ui.ProgressBar(float64(state.Downloaded) / float64(max(state.Total, 1))).Style(s.Width(120))
+			design.Progress(float64(state.Downloaded) / float64(max(state.Total, 1))).Style(s.Width(120))
 			design.Button("取消", design.ButtonSecondary).Label("取消下载").OnClick(func() {
 				if a.fileSearch != nil {
 					a.fileSearch.Cancel()
