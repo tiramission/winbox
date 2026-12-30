@@ -159,8 +159,7 @@ func (a *application) trayEntriesView() {
 	})
 	ui.DialogBase(&a.trayState.confirmFiltered, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.28)))
-		panel.Style(s.Width(360), s.Direction(s.Vertical), s.Padding(design.SpaceL+4), s.Gap(design.SpaceM), s.Radius(design.RadiusCard),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.08))).
+		panel.Style(s.Width(360), s.Direction(s.Vertical), s.Padding(design.SpaceL+4), s.Gap(design.SpaceM), s.Radius(design.RadiusCard)).
 			Material(glass.Glass{Clarity: 0.2})
 		panel.Children(func() {
 			ui.Text("清理已过滤项？").Style(s.FontSize(design.FontCard), s.FontWeight(s.Bold))

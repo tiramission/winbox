@@ -328,10 +328,8 @@ func (a *application) settingsCard(title string, items []settingsItem) {
 }
 
 func settingsRowsCard() ui.Element {
-	rows := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(design.RadiusCard), s.Padding(0, design.SpaceL),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.06)))
+	rows := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(design.RadiusCard), s.Padding(0, design.SpaceL))
 	rows.Material(design.CardGlass())
-	rows.Style(s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 10, Spread: 0, Color: s.Palette.Text.Alpha(0.05)}))
 	return rows
 }
 
@@ -356,8 +354,7 @@ func settingsRecordRow(name, detail, status, hint string, icon *ui.Bitmap, fallb
 	row := ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(54), s.Padding(design.SpaceS, 0), s.Align(s.Center), s.Gap(design.SpaceM))
 	row.Children(func() {
 		tile := ui.Box().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(design.RadiusControl),
-			s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Text.Alpha(0.05)),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.08)))
+			s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Text.Alpha(0.06)))
 		tile.Children(func() {
 			if icon != nil {
 				ui.Image(icon).Style(s.Width(20), s.Height(20))

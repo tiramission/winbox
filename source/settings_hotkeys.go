@@ -33,7 +33,7 @@ func (a *application) commandHotkeysView() {
 			if entry.ID == config.PinImageHotkeyID {
 				continue
 			}
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border.Alpha(0.7)))
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Text.Alpha(0.07)))
 			if a.editingHotkey != nil && a.editingHotkey.ID == entry.ID {
 				a.commandHotkeyEditor(a.editingHotkey)
 			} else {
@@ -97,8 +97,7 @@ func (a *application) commandHotkeyEditor(draft *config.CommandHotkey) {
 			title = "新建快捷键"
 		}
 		editor := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(design.SpaceM), s.Gap(design.SpaceM),
-			s.Radius(design.RadiusControl), s.Background(s.Palette.Accent.Alpha(0.06)),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.22)))
+			s.Radius(design.RadiusControl), s.Background(s.Palette.Accent.Alpha(0.08)))
 		editor.Children(func() {
 			ui.Text(title).Style(s.FontSize(design.FontBody), s.FontWeight(s.Bold))
 			ui.Column().Style(s.Width(s.Fill), s.Gap(design.SpaceXS)).Children(func() {

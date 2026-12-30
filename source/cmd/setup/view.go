@@ -201,8 +201,7 @@ func setupPath(label, path string) {
 	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceXS)).Children(func() {
 		ui.Text(label).Style(s.FontSize(design.FontBody), s.FontWeight(s.Semibold))
 		ui.Text(path).Style(s.Width(s.Fill), s.MinWidth(0), s.NoWrap(false), s.Padding(design.SpaceS),
-			s.FontSize(design.FontBody), s.Radius(design.RadiusControl), s.Background(s.Palette.Text.Alpha(0.05)),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.08))).Selectable()
+			s.FontSize(design.FontBody), s.Radius(design.RadiusControl), s.Background(s.Palette.Text.Alpha(0.06))).Selectable()
 	})
 }
 
@@ -221,10 +220,8 @@ func setupResult(title, description string, partial bool) {
 }
 
 func setupStatus(title, description string, leading func()) {
-	card := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL), s.Align(s.Center), s.Gap(design.SpaceM), s.Radius(design.RadiusCard),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.06)))
+	card := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL), s.Align(s.Center), s.Gap(design.SpaceM), s.Radius(design.RadiusCard))
 	card.Material(design.CardGlass())
-	card.Style(s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 10, Spread: 0, Color: s.Palette.Text.Alpha(0.05)}))
 	card.Children(func() {
 		ui.Box().Style(s.Width(34), s.Height(34), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(leading)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(design.SpaceXS)).Children(func() {

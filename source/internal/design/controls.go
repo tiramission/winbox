@@ -36,18 +36,16 @@ func Button(label string, variant ButtonVariant) ui.Element {
 			style.Pressed(style.Background(style.Palette.Text.Alpha(0.11))))
 	case ButtonOutline:
 		button = ui.Button(label)
-		button.Style(style.Background(style.Palette.Accent.Alpha(0.10)), style.BorderWidth(1),
-			style.BorderColor(style.Palette.Accent.Alpha(0.28)), style.Radius(RadiusControl), style.Padding(6, 14),
+		button.Style(style.Background(style.Palette.Accent.Alpha(0.14)), style.BorderWidth(0), style.Radius(RadiusControl), style.Padding(6, 14),
 			style.TextColor(style.Palette.Accent),
-			style.Hover(style.Background(style.Palette.Accent.Alpha(0.16))),
-			style.Pressed(style.Background(style.Palette.Accent.Alpha(0.22))))
+			style.Hover(style.Background(style.Palette.Accent.Alpha(0.20))),
+			style.Pressed(style.Background(style.Palette.Accent.Alpha(0.26))))
 	default:
 		button = ui.Button(label)
-		button.Style(style.Background(style.Palette.Text.Alpha(0.055)), style.BorderWidth(1),
-			style.BorderColor(style.Palette.Text.Alpha(0.08)), style.Radius(RadiusControl), style.Padding(6, 14),
+		button.Style(style.Background(style.Palette.Text.Alpha(0.065)), style.BorderWidth(0), style.Radius(RadiusControl), style.Padding(6, 14),
 			style.TextColor(style.Palette.Text),
-			style.Hover(style.Background(style.Palette.Text.Alpha(0.09))),
-			style.Pressed(style.Background(style.Palette.Text.Alpha(0.13))))
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.10))),
+			style.Pressed(style.Background(style.Palette.Text.Alpha(0.14))))
 	}
 	button.Style(style.Disabled(style.Opacity(0.5)))
 	return button
@@ -87,7 +85,9 @@ func Switch(on bool, label string, update func(bool)) ui.Element {
 
 func ColorSwatch(label string, color style.Color, selected func() bool, size int, choose func()) ui.Element {
 	dot := size - 8
-	return Button("", ButtonGhost).Label(label).Selected(selected).
+	// Checked marks the choice for assistive technology without Selected's
+	// accent plate; the swatch draws its own hairline ring around the dot.
+	return Button("", ButtonGhost).Label(label).Checked(selected).
 		Style(style.Width(size), style.Height(size), style.MinWidth(size), style.MinHeight(size),
 			style.NoShrink(true), style.Padding(0), style.Radius(float32(size)/2),
 			style.Align(style.Center), style.Justify(style.Center),
@@ -100,7 +100,7 @@ func ColorSwatch(label string, color style.Color, selected func() bool, size int
 			return
 		}
 		ui.Box().Style(style.Width(dot), style.Height(dot), style.Radius(float32(dot)/2),
-			style.Background(color), style.BorderWidth(1), style.BorderColor(style.Palette.Text.Alpha(0.24)),
+			style.Background(color), style.BorderWidth(1), style.BorderColor(style.Palette.Text.Alpha(0.16)),
 			style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			ui.Icon(icons.Check()).Style(style.Width(10), style.Height(10),
 				style.TextColor(ui.LightTheme().WithAccent(color).AccentText),
@@ -123,7 +123,17 @@ func Select[T comparable](value T, choices []T, label string, format func(T) str
 			}
 		}
 	})
-	control.Style(style.Radius(RadiusControl))
+	// The select trigger starts as the theme's opaque button; replace its face
+	// with the same translucent well the text fields use so it sits in the
+	// glass instead of reading as a grey outlined box.
+	control.Style(
+		style.Radius(RadiusControl), style.MinWidth(140), style.Padding(6, 10),
+		style.Background(style.Palette.Text.Alpha(0.06)), style.BorderWidth(0),
+		style.TextColor(style.Palette.Text),
+		style.Hover(style.Background(style.Palette.Text.Alpha(0.10))),
+		style.Pressed(style.Background(style.Palette.Text.Alpha(0.14))),
+		style.Focused(style.Background(style.Palette.Text.Alpha(0.06))),
+	)
 }
 
 func SidebarItem(label string, icon *ui.SVG, selected bool) ui.Element {
@@ -145,7 +155,7 @@ func SidebarItem(label string, icon *ui.SVG, selected bool) ui.Element {
 
 func Badge(label string, color style.Color) ui.Element {
 	return ui.Box().Style(style.AlignSelf(style.Center), style.NoShrink(true), style.Padding(2, 6),
-		style.Radius(RadiusKeycap), style.Background(color.Alpha(.10)), style.BorderWidth(1), style.BorderColor(color.Alpha(.25))).
+		style.Radius(RadiusKeycap), style.Background(color.Alpha(.12))).
 		Children(func() {
 			ui.Text(label).Style(style.TextColor(color), style.FontSize(FontHint), style.NoWrap(true))
 		})
@@ -160,7 +170,7 @@ func Toasts() {
 			tone = style.Palette.Danger
 		}
 		toast.Root.Style(style.MaxWidth(360), style.Padding(10, 14), style.Radius(RadiusCard),
-			style.BorderWidth(1), style.BorderColor(tone.Alpha(.45)))
+			style.BorderWidth(1), style.BorderColor(tone.Alpha(.35)))
 		toast.Root.Material(glass.Glass{Clarity: 0.1})
 		ui.Text(toast.Title).Style(style.FontSize(FontBody))
 	})

@@ -270,13 +270,12 @@ func (l *launcher) view() {
 						}
 						row.Children(func() {
 							tile := ui.Box().Style(s.Width(26), s.Height(26), s.NoShrink(true), s.Radius(design.RadiusControl),
-								s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Text.Alpha(0.06)),
-								s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.07)))
+								s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Text.Alpha(0.07)))
 							switch {
 							case item.Kind == kindAction && l.commandPhase != commandIdle:
-								tile.Style(s.Background(s.Palette.Accent.Alpha(0.18)), s.BorderColor(s.Palette.Accent.Alpha(0.25)))
+								tile.Style(s.Background(s.Palette.Accent.Alpha(0.18)))
 							case item.Kind == kindAction && l.commandRunning:
-								tile.Style(s.Background(s.Palette.Success.Alpha(0.18)), s.BorderColor(s.Palette.Success.Alpha(0.25)))
+								tile.Style(s.Background(s.Palette.Success.Alpha(0.18)))
 							}
 							tile.Children(func() {
 								l.itemIcon(item)
