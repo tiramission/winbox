@@ -920,9 +920,9 @@ func TestAnnotationHintStaysUnderStationaryPointerAfterClick(t *testing.T) {
 	}
 	hint := func() hintPosition {
 		t.Helper()
-		for _, element := range tester.Access().Nodes {
-			if element.Label == "矩形 (R)" && element.Bounds.Y > float64(button.Y+button.H) {
-				return hintPosition{element.ID, element.Bounds.X, element.Bounds.Y}
+		for _, element := range tester.AccessAll() {
+			if element.Name == "矩形 (R)" && element.Bounds.Y > float32(button.Y+button.H) {
+				return hintPosition{element.ID, float64(element.Bounds.X), float64(element.Bounds.Y)}
 			}
 		}
 		t.Fatal("no rectangle tooltip below the toolbar")
