@@ -64,6 +64,9 @@ func (c *capture) showActions(s *selection, at image.Point) {
 	c.raiseSelection(s)
 }
 func (c *capture) toolbarView(s *selection) {
+	// The toolbar is a 40 DIP glass pane at the top of a 64 DIP transparent
+	// window; the strip below it carries the hover hint and must stay see-through.
+	ui.Current().Root().Style(style.Background(style.Transparent))
 	ui.Show(&s.confirmReselect, func() {
 		ui.Shortcut(0, ui.KeyEscape, func() { s.confirmReselect.Set(false) })
 		design.FloatingPane(design.RadiusFloating,
