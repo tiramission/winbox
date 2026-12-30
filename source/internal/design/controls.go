@@ -1,8 +1,6 @@
 package design
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -18,10 +16,10 @@ const (
 	ButtonOutline
 )
 
-// Button returns a control on the liquid glass system. Secondary buttons are
-// frosted interactive glass, primary buttons tinted in the accent, ghost
-// buttons clear glass that lights its rim on hover, and outline buttons
-// accent-tinted clear glass.
+// Button returns a control that sits quietly on the glass system. Primary
+// buttons are accent-tinted glass, the one prominent call to action; secondary
+// and outline buttons are soft tonal fills; ghost buttons have no face at all
+// until hovered.
 func Button(label string, variant ButtonVariant) ui.Element {
 	var button ui.Element
 	switch variant {
@@ -32,30 +30,34 @@ func Button(label string, variant ButtonVariant) ui.Element {
 		button.Material(glass.Glass{Tint: style.Palette.Accent, Interactive: true})
 	case ButtonGhost:
 		button = ui.Button(label)
-		button.Style(style.BorderWidth(0), style.Radius(RadiusControl), style.Padding(6, 14))
-		button.Material(GhostGlass())
+		button.Style(style.Background(style.Transparent), style.BorderWidth(0), style.Radius(RadiusControl), style.Padding(6, 12),
+			style.TextColor(style.Palette.Text),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.07))),
+			style.Pressed(style.Background(style.Palette.Text.Alpha(0.11))))
 	case ButtonOutline:
 		button = ui.Button(label)
-		button.Style(style.BorderWidth(0), style.Radius(RadiusControl), style.Padding(6, 14),
-			style.TextColor(style.Palette.Accent))
-		button.Material(glass.Glass{Tint: style.Palette.Accent.Alpha(0.18), Interactive: true})
+		button.Style(style.Background(style.Palette.Accent.Alpha(0.10)), style.BorderWidth(1),
+			style.BorderColor(style.Palette.Accent.Alpha(0.28)), style.Radius(RadiusControl), style.Padding(6, 14),
+			style.TextColor(style.Palette.Accent),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(0.16))),
+			style.Pressed(style.Background(style.Palette.Accent.Alpha(0.22))))
 	default:
 		button = ui.Button(label)
-		button.Style(style.BorderWidth(0), style.Radius(RadiusControl), style.Padding(6, 14))
-		button.Material(ControlGlass())
+		button.Style(style.Background(style.Palette.Text.Alpha(0.055)), style.BorderWidth(1),
+			style.BorderColor(style.Palette.Text.Alpha(0.08)), style.Radius(RadiusControl), style.Padding(6, 14),
+			style.TextColor(style.Palette.Text),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.09))),
+			style.Pressed(style.Background(style.Palette.Text.Alpha(0.13))))
 	}
 	button.Style(style.Disabled(style.Opacity(0.5)))
 	return button
 }
 
 func AppMark(size int) ui.Element {
-	mark := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(float32(size)/4),
-		style.Align(style.Center), style.Justify(style.Center))
-	mark.Material(glass.Glass{Tint: style.Palette.Accent})
-	mark.Children(func() {
+	return ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(float32(size)/4),
+		style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Accent)).Children(func() {
 		ui.Icon(icons.WinBoxMark()).Style(style.Width(size), style.Height(size), style.TextColor(style.Palette.AccentText))
 	})
-	return mark
 }
 
 type IconButtonSize uint8
@@ -72,94 +74,27 @@ func IconButton(icon *ui.SVG, label string, size IconButtonSize) ui.Element {
 	}
 	return Button("", ButtonGhost).
 		Label(label).Tooltip(label).
-		Style(style.Width(extent), style.Height(extent), style.Padding(0)).
-		Children(func() { ui.Icon(icon).Style(style.Width(15), style.Height(15)) })
+		Style(style.Width(extent), style.Height(extent), style.Padding(0), style.TextColor(style.Palette.TextMuted)).
+		Children(func() { ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted)) })
 }
 
-// Switch is a switch whose track is a pill of glass, washed in accent tint as
-// it turns on, with a white knob sliding across.
+// Switch is the theme's native switch, whose off track stays visible on light
+// and dark surfaces alike.
 func Switch(on bool, label string, update func(bool)) ui.Element {
 	value := ui.NewSignal(on)
-	row := ui.SwitchBase(value).Label(label).
-		Style(style.Width(38), style.Height(22), style.NoShrink(true)).
-		OnChange(func() { update(value.Peek()) })
-	row.Children(func() {
-		track := ui.Box().Style(style.Width(38), style.Height(22), style.NoShrink(true))
-		slide := newSlide(b2f(value.Peek()))
-		track.Draw(func(p *ui.Painter, r ui.Rect) {
-			pos := slide.at(p, 140*time.Millisecond)
-			g := ChipGlass()
-			if pos > 0 {
-				g.Tint = style.Palette.Accent.Alpha(0.25 + 0.6*pos)
-			}
-			glass.Paint(p, r, r.H/2, g)
-			const in = 2.5
-			d := r.H - 2*in
-			knob := ui.Rect{X: r.X + in + pos*(r.W-r.H), Y: r.Y + in, W: d, H: d}
-			p.Shadow(knob, d/2, 0, 1, 3, 0, style.RGBA(0, 0, 0, 0.25))
-			p.Fill(knob, style.RGB(255, 255, 255), d/2)
-		})
-		ui.Effect(func() {
-			slide.set(b2f(value.Get()))
-			track.Repaint()
-		})
-	})
-	return row
-}
-
-func b2f(b bool) float32 {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-// slide is a value easing from where it shows to where it goes, painted by a
-// Draw function that asks for the frames it moves in.
-type slide struct {
-	from, to, shown float32
-	start           time.Time
-	turned          bool
-}
-
-func newSlide(v float32) *slide { return &slide{from: v, to: v, shown: v} }
-
-func (k *slide) set(to float32) {
-	if to == k.to {
-		return
-	}
-	k.from, k.to, k.turned = k.shown, to, true
-}
-
-func (k *slide) at(p *ui.Painter, d time.Duration) float32 {
-	if k.turned {
-		k.turned, k.start = false, p.Now()
-	}
-	el := p.Now().Sub(k.start)
-	if k.from == k.to || el >= d || p.ReduceMotion() {
-		k.from, k.shown = k.to, k.to
-		return k.to
-	}
-	f := float32(el) / float32(d)
-	f = 1 - (1-f)*(1-f)*(1-f)
-	p.AnimationFrame()
-	k.shown = k.from + (k.to-k.from)*f
-	return k.shown
+	return ui.Switch(value, "").Label(label).OnChange(func() { update(value.Peek()) })
 }
 
 func ColorSwatch(label string, color style.Color, selected func() bool, size int, choose func()) ui.Element {
 	dot := size - 8
-	swatch := Button("", ButtonGhost).Label(label).Selected(selected).
+	return Button("", ButtonGhost).Label(label).Selected(selected).
 		Style(style.Width(size), style.Height(size), style.MinWidth(size), style.MinHeight(size),
 			style.NoShrink(true), style.Padding(0), style.Radius(float32(size)/2),
-			style.Align(style.Center), style.Justify(style.Center))
-	swatch.MaterialFunc(func() ui.Material {
-		if selected() {
-			return glass.Glass{Tint: style.Palette.Accent.Alpha(0.38), Interactive: true}
-		}
-		return GhostGlass()
-	})
-	swatch.OnClick(choose).Children(func() {
+			style.Align(style.Center), style.Justify(style.Center),
+			style.BorderWidth(1), style.BorderColor(style.Transparent),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.When(selected, style.BorderColor(style.Palette.Text), style.Background(style.Palette.Text.Alpha(0.06)))).
+		OnClick(choose).Children(func() {
 		if !color.IsSet() {
 			ui.Icon(icons.RotateCcw()).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted))
 			return
@@ -172,7 +107,6 @@ func ColorSwatch(label string, color style.Color, selected func() bool, size int
 				style.Invisible(func() bool { return !selected() }))
 		})
 	})
-	return swatch
 }
 
 func Select[T comparable](value T, choices []T, label string, format func(T) string, update func(T)) {
@@ -189,41 +123,32 @@ func Select[T comparable](value T, choices []T, label string, format func(T) str
 			}
 		}
 	})
-	control.Style(style.BorderWidth(0), style.Radius(RadiusControl))
-	control.Material(ControlGlass())
+	control.Style(style.Radius(RadiusControl))
 }
 
 func SidebarItem(label string, icon *ui.SVG, selected bool) ui.Element {
 	button := Button("", ButtonGhost).Label(label).
-		Style(style.Width(style.Fill), style.Justify(style.Start), style.Padding(8, 10), style.Gap(9), style.Radius(RadiusControl))
+		Style(style.Width(style.Fill), style.Justify(style.Start), style.Padding(7, 10), style.Gap(10), style.Radius(RadiusControl))
 	if selected {
-		button.Material(glass.Glass{Tint: style.Palette.Accent.Alpha(0.32), Interactive: true})
+		button.Style(style.Background(style.Palette.Accent.Alpha(0.16)),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(0.20))))
 	}
 	return button.Children(func() {
-		glyph := ui.Icon(icon).Style(style.Width(16), style.Height(16))
+		glyph := ui.Icon(icon).Style(style.Width(16), style.Height(16), style.TextColor(style.Palette.TextMuted))
 		text := ui.Text(label)
 		if selected {
-			SelectionMark()
 			glyph.Style(style.TextColor(style.Palette.Accent))
-			text.Style(style.FontWeight(style.Semibold))
+			text.Style(style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
 		}
 	})
 }
 
-func SelectionMark() {
-	mark := ui.Box().Style(style.Position(style.Absolute), style.Left(2), style.Top(8), style.Bottom(8),
-		style.Width(3), style.Radius(1.5))
-	mark.Material(glass.Glass{Tint: style.Palette.Accent})
-}
-
 func Badge(label string, color style.Color) ui.Element {
-	badge := ui.Box().Style(style.AlignSelf(style.Center), style.NoShrink(true), style.Padding(2, 7),
-		style.Radius(RadiusKeycap))
-	badge.Material(glass.Glass{Tint: color.Alpha(0.42)})
-	badge.Children(func() {
-		ui.Text(label).Style(style.TextColor(color), style.FontSize(FontHint), style.NoWrap(true))
-	})
-	return badge
+	return ui.Box().Style(style.AlignSelf(style.Center), style.NoShrink(true), style.Padding(2, 6),
+		style.Radius(RadiusKeycap), style.Background(color.Alpha(.10)), style.BorderWidth(1), style.BorderColor(color.Alpha(.25))).
+		Children(func() {
+			ui.Text(label).Style(style.TextColor(color), style.FontSize(FontHint), style.NoWrap(true))
+		})
 }
 
 func Toasts() {

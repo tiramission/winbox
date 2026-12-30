@@ -14,15 +14,22 @@ import (
 )
 
 const (
-	toolbarWidth      = 496
+	toolbarWidth      = 620
 	toolbarHeight     = 64
 	textToolbarWidth  = 320
 	textToolbarHeight = 43
 )
 
+// captureToolStyle is one icon button of the action bar. The bar itself is
+// the single pane of glass; its buttons stay quiet until hovered or chosen, so
+// the bar reads as one surface instead of a row of tiny tiles.
 var captureToolStyle = style.Of(
-	style.Width(23), style.Height(25), style.NoShrink(true),
-	style.Align(style.Center), style.Justify(style.Center), style.Radius(7),
+	style.Width(28), style.Height(28), style.NoShrink(true),
+	style.Align(style.Center), style.Justify(style.Center), style.Radius(8),
+	style.Background(style.Transparent), style.BorderWidth(0),
+	style.Hover(style.Background(style.Palette.Text.Alpha(0.07))),
+	style.Pressed(style.Background(style.Palette.Text.Alpha(0.12))),
+	style.Disabled(style.Opacity(0.38)),
 )
 
 func (c *capture) showActions(s *selection, at image.Point) {
@@ -61,7 +68,7 @@ func (c *capture) toolbarView(s *selection) {
 		ui.Shortcut(0, ui.KeyEscape, func() { s.confirmReselect.Set(false) })
 		design.FloatingPane(design.RadiusFloating,
 			style.Of(style.Width(style.Fill), style.Height(38)),
-			style.Of(style.Height(style.Fill), style.Direction(style.Horizontal), style.Align(style.Center), style.Padding(0, 8), style.Gap(6)),
+			style.Of(style.Height(style.Fill), style.Direction(style.Horizontal), style.Align(style.Center), style.Padding(0, 12), style.Gap(8)),
 			func() {
 				ui.Text("重新选择会清除当前标注").Style(style.FontSize(design.FontButton))
 				ui.Spacer()
@@ -127,9 +134,9 @@ func (c *capture) captureTools(s *selection) {
 		surface.Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 				design.FloatingPane(design.RadiusFloating,
-					style.Of(style.Width(style.Fill), style.Height(38), style.NoShrink(true)),
+					style.Of(style.Width(style.Fill), style.Height(40), style.NoShrink(true)),
 					style.Of(style.Height(style.Fill), style.Direction(style.Horizontal),
-						style.Padding(0, 5), style.Align(style.Center), style.Justify(style.Center), style.Gap(2)),
+						style.Padding(0, 10), style.Align(style.Center), style.Justify(style.Center), style.Gap(2)),
 					func() {
 					button(icons.Undo2(), "撤销标注 (Ctrl+Z)", nil, func() { c.undoAnnotation(s) }).Disabled(func() bool { s.toolbarChanges.Get(); return len(s.annotations) == 0 })
 					button(icons.Redo2(), "重做标注 (Ctrl+Shift+Z)", nil, func() { c.redoAnnotation(s) }).Disabled(func() bool { s.toolbarChanges.Get(); return len(s.redo) == 0 })
@@ -142,11 +149,11 @@ func (c *capture) captureTools(s *selection) {
 						button(m.icon(), m.tool.label()+" ("+m.tool.hotkey()+")", func() bool { s.toolbarChanges.Get(); return s.tool == m.tool }, func() { c.pickTool(s, m.tool) })
 					}
 					annotateSeparator()
-					ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(1)).Children(func() {
+					ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(2)).Children(func() {
 						for index, color := range annotateColors {
 							label := "标注颜色：" + annotateColorNames[index]
 							active := func() bool { s.toolbarChanges.Get(); return s.color == index }
-							swatch := design.ColorSwatch(label, style.RGB(color.R, color.G, color.B), active, 22, func() {
+							swatch := design.ColorSwatch(label, style.RGB(color.R, color.G, color.B), active, 24, func() {
 								c.pickColor(s, index)
 							})
 							describe(swatch, func() string { return label + "（Tab 切换）" })
@@ -156,7 +163,7 @@ func (c *capture) captureTools(s *selection) {
 						s.toolbarChanges.Get()
 						return "标注粗细 (1/2/3)：当前" + []string{"细", "中", "粗"}[s.stroke]
 					}
-					strokes := ui.ButtonBase().Label(strokeHint).Style(captureToolStyle).Material(design.GhostGlass())
+					strokes := ui.ButtonBase().Label(strokeHint).Style(captureToolStyle)
 					describe(strokes, strokeHint)
 					strokes.Children(func() {
 						ui.Box().Style(style.Width(14), style.Radius(3), style.Background(style.Palette.Text), style.Height(func() float32 {
@@ -333,14 +340,10 @@ func annotateButton(icon *ui.SVG, label string, selected func() bool, action fun
 	button := ui.ButtonBase().Label(label).OnClick(action).
 		Style(captureToolStyle)
 	if selected != nil {
-		button.MaterialFunc(func() ui.Material {
-			if selected() {
-				return design.AccentGlass(0.34)
-			}
-			return design.GhostGlass()
-		})
-	} else {
-		button.Material(design.GhostGlass())
+		button.Style(style.When(selected,
+			style.Background(style.Palette.Accent.Alpha(0.16)),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(0.20))),
+			style.Pressed(style.Background(style.Palette.Accent.Alpha(0.24)))))
 	}
 	return button.Children(func() {
 		icon := ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted))
@@ -353,12 +356,16 @@ func annotateButton(icon *ui.SVG, label string, selected func() bool, action fun
 func captureOutputButton(icon *ui.SVG, label string, primary bool, action func()) ui.Element {
 	button := ui.ButtonBase().Label(label).OnClick(action).
 		Style(captureToolStyle)
-	tone := style.Palette.Text
+	tone := style.Palette.Accent
 	if primary {
 		tone = style.Palette.AccentText
-		button.Material(glass.Glass{Tint: style.Palette.Accent, Interactive: true})
+		button.Style(style.Background(style.Palette.Accent),
+			style.Hover(style.Background(style.Palette.AccentHover)),
+			style.Pressed(style.Background(style.Palette.AccentPressed)))
 	} else {
-		button.Material(glass.Glass{Tint: style.Palette.Accent.Alpha(0.22), Interactive: true})
+		button.Style(style.Background(style.Palette.Accent.Alpha(0.14)),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(0.20))),
+			style.Pressed(style.Background(style.Palette.Accent.Alpha(0.26))))
 	}
 	return button.Children(func() {
 		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(tone))
@@ -366,7 +373,8 @@ func captureOutputButton(icon *ui.SVG, label string, primary bool, action func()
 }
 
 func annotateSeparator() {
-	ui.Box().Style(style.Width(1), style.Height(16), style.NoShrink(true), style.Background(style.Palette.Text.Alpha(0.12)))
+	ui.Box().Style(style.Width(1), style.Height(18), style.NoShrink(true), style.Margin(0, 4, 0, 4),
+		style.Background(style.Palette.Text.Alpha(0.12)))
 }
 
 func captureChoiceMenu(toolbar *mygo.Window, options []string, selected int, choose func(int)) {

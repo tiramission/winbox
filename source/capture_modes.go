@@ -47,7 +47,7 @@ func (c *capture) showCaptureModes(s *selection, monitor image.Rectangle) {
 				busy := func() bool { s.modeChanges.Get(); return s.windowBusy }
 				design.FloatingPane(design.RadiusFloating,
 					style.Of(style.Width(style.Fill), style.Height(captureModeHeight), style.NoShrink(true)),
-					style.Of(style.Height(style.Fill), style.Direction(style.Horizontal), style.Padding(4), style.Gap(3), style.Align(style.Center)),
+					style.Of(style.Height(style.Fill), style.Direction(style.Horizontal), style.Padding(4), style.Gap(4), style.Align(style.Center)),
 					func() {
 						captureModeButton(icons.Crop(), "区域截图", func() bool { return !windowMode.Get() && !displayMode.Get() }, busy, func() { c.setCaptureMode(s, false) })
 						captureModeButton(icons.Maximize(), "全屏截图", displayMode.Get, busy, func() { c.pickFullScreen(s, monitor) })
@@ -198,12 +198,10 @@ func captureModeButton(icon *ui.SVG, label string, selected, disabled func() boo
 		Style(style.Grow(1), style.Height(32), style.Padding(0, 6), style.Radius(8), style.Gap(5)).
 		Disabled(disabled).OnClick(action)
 	if selected != nil {
-		button.MaterialFunc(func() ui.Material {
-			if selected() {
-				return design.AccentGlass(0.32)
-			}
-			return design.GhostGlass()
-		})
+		button.Style(style.When(selected,
+			style.Background(style.Palette.Accent.Alpha(0.16)),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(0.20))),
+			style.Pressed(style.Background(style.Palette.Accent.Alpha(0.24)))))
 	}
 	button.Children(func() {
 		glyph := ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted))

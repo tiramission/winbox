@@ -22,7 +22,7 @@ const (
 	launcherInput   = 40
 	launcherRow     = 44
 	launcherFooter  = 32
-	launcherGap     = 8
+	launcherGap     = 10
 	launcherEmpty   = 132
 	launcherMinH    = 156
 	launcherMaxH    = 480

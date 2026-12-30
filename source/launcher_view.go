@@ -3,7 +3,6 @@ package main
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/tiramission/winbox/source/internal/design"
 	"github.com/tiramission/winbox/source/internal/icons"
 )
@@ -191,9 +190,10 @@ func (l *launcher) refreshView() {
 }
 
 func (l *launcher) view() {
-	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(launcherPadding), s.Gap(launcherGap), design.WindowBackground())
-	root.Children(func() {
-		design.Ambient()
+	design.FloatingRoot(design.RadiusWindow)
+	face := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(launcherPadding), s.Gap(launcherGap))
+	face.Material(design.FloatingGlass())
+	face.Children(func() {
 		field := ui.Box().Style(s.Width(s.Fill), s.Height(launcherInput))
 		field.Children(func() {
 			input := design.Input(ui.TextInput(&l.queryInput).Search().Placeholder(func() string {
@@ -250,7 +250,7 @@ func (l *launcher) view() {
 			if len(l.results) == 0 {
 				l.emptyState()
 			} else {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(2)).Children(func() {
 					for i, item := range l.results {
 						row := ui.ButtonBase().Label(item.Name).OnClick(func() { l.activate(i) })
 						row.ContextMenu(func(m *ui.Menu) {
@@ -259,26 +259,24 @@ func (l *launcher) view() {
 								m.Item(resultRevealLabel(item)).OnClick(func() { l.open(i, openReveal) })
 							}
 						})
-						row.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.MinWidth(0), s.Height(launcherRow), s.Gap(design.SpaceM), s.Padding(design.SpaceS, design.SpaceS), s.Radius(design.RadiusControl), s.Overflow(s.Clip))
+						row.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Width(s.Fill), s.MinWidth(0), s.Height(launcherRow),
+							s.Gap(design.SpaceM), s.Padding(6, 10), s.Radius(design.RadiusControl), s.Overflow(s.Clip),
+							s.Background(s.Transparent), s.BorderWidth(0),
+							s.Hover(s.Background(s.Palette.Text.Alpha(0.055))),
+							s.Pressed(s.Background(s.Palette.Text.Alpha(0.09))))
 						if i == l.selected {
-							row.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.32), Interactive: true})
-						} else {
-							row.Material(design.GhostGlass())
+							row.Style(s.Background(s.Palette.Accent.Alpha(0.16)),
+								s.Hover(s.Background(s.Palette.Accent.Alpha(0.20))))
 						}
 						row.Children(func() {
-							if i == l.selected {
-								design.SelectionMark()
-							}
-							tile := ui.Box().Style(s.Width(26), s.Height(26), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
+							tile := ui.Box().Style(s.Width(26), s.Height(26), s.NoShrink(true), s.Radius(design.RadiusControl),
+								s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Text.Alpha(0.06)),
+								s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.07)))
 							switch {
 							case item.Kind == kindAction && l.commandPhase != commandIdle:
-								tile.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.35)})
+								tile.Style(s.Background(s.Palette.Accent.Alpha(0.18)), s.BorderColor(s.Palette.Accent.Alpha(0.25)))
 							case item.Kind == kindAction && l.commandRunning:
-								tile.Material(glass.Glass{Tint: s.Palette.Success.Alpha(0.45)})
-							case i == l.selected:
-								tile.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.30)})
-							default:
-								tile.Material(design.ChipGlass())
+								tile.Style(s.Background(s.Palette.Success.Alpha(0.18)), s.BorderColor(s.Palette.Success.Alpha(0.25)))
 							}
 							tile.Children(func() {
 								l.itemIcon(item)
@@ -296,9 +294,9 @@ func (l *launcher) view() {
 									}
 								}
 							})
-							ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceXS), s.Align(s.Center)).Children(func() {
-								l.resultMarker(sourceIcon(item.Source), "来源："+sourceLabel(item.Source), sourceDescription(item.Source), s.Palette.Accent.Alpha(0.30))
-								l.resultMarker(kindIcon(item.Kind), "类型："+kindLabel(item.Kind), kindDescription(item.Kind), s.Palette.Text.Alpha(0.20))
+							ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+								l.resultMarker(sourceIcon(item.Source), "来源："+sourceLabel(item.Source), sourceDescription(item.Source))
+								l.resultMarker(kindIcon(item.Kind), "类型："+kindLabel(item.Kind), kindDescription(item.Kind))
 							})
 						})
 					}
@@ -352,8 +350,7 @@ func (l *launcher) everythingStatus() {
 			label, color = "Everything 运行中", s.Palette.Success
 		}
 	}
-	chip := ui.Row().Style(s.NoShrink(true), s.Gap(design.SpaceXS), s.Align(s.Center), s.Padding(2, 7), s.Radius(design.RadiusKeycap)).Label(label)
-	chip.Material(design.ChipGlass())
+	chip := ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Label(label)
 	chip.Children(func() {
 		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true), s.Background(color))
 		ui.Text(label).Style(s.FontSize(design.FontHint), s.TextColor(color), s.NoWrap(true), s.MaxLines(1))
@@ -368,13 +365,9 @@ func resultRevealLabel(item target) string {
 	return "打开所在位置"
 }
 
-func (l *launcher) resultMarker(icon func() *ui.SVG, label, description string, tint s.Color) {
-	badge := ui.Box().Style(s.Width(25), s.Height(25), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
-	badge.Material(glass.Glass{Tint: tint})
-	badge.Children(func() {
-		glyph := ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted)).Label(label)
-		glyph.Tooltip(description)
-	})
+func (l *launcher) resultMarker(icon func() *ui.SVG, label, description string) {
+	glyph := ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted)).Label(label)
+	glyph.Tooltip(description)
 }
 
 func (l *launcher) hint(key, label string) {

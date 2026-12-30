@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/tiramission/winbox/source/internal/config"
@@ -59,8 +58,8 @@ func (a *application) commandHotkeyRow(entry config.CommandHotkey) {
 		detail = "贴出当前截图选区或剪贴板中的图片"
 	}
 	ui.Column().Key(entry.ID).Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(design.SpaceM, 0), s.Gap(design.SpaceXS)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceS), s.Align(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Margin(0, design.SpaceS, 0, 0), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center)).Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.30)}).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceM), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent.Alpha(0.12))).Children(func() {
 				ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
 			})
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -97,8 +96,9 @@ func (a *application) commandHotkeyEditor(draft *config.CommandHotkey) {
 		if a.editingNewHotkey {
 			title = "新建快捷键"
 		}
-		editor := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(design.SpaceM), s.Gap(design.SpaceM), s.Radius(design.RadiusControl))
-		editor.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.16)})
+		editor := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(design.SpaceM), s.Gap(design.SpaceM),
+			s.Radius(design.RadiusControl), s.Background(s.Palette.Accent.Alpha(0.06)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.22)))
 		editor.Children(func() {
 			ui.Text(title).Style(s.FontSize(design.FontBody), s.FontWeight(s.Bold))
 			ui.Column().Style(s.Width(s.Fill), s.Gap(design.SpaceXS)).Children(func() {
@@ -411,8 +411,8 @@ func shortcutEditButton(key string, recording bool) ui.Element {
 		Style(s.MinHeight(design.KeycapHeight+design.SpaceS), s.MinWidth(design.KeycapMinWidth+design.SpaceS)).
 		Style(s.Padding(0, design.SpaceS), s.Radius(design.RadiusControl), s.Align(s.Center), s.Justify(s.Center))
 	if recording {
-		button.AutoFocus().Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.4), Interactive: true}).
-			Style(s.BorderWidth(1), s.BorderColor(s.Palette.Accent))
+		button.AutoFocus().
+			Style(s.Background(s.Palette.Accent.Alpha(0.20)), s.BorderWidth(1), s.BorderColor(s.Palette.Accent))
 	}
 	button.Children(func() {
 		ui.Text(label).Style(s.FontSize(design.FontKeycap), s.NoWrap(true), s.MaxLines(1))

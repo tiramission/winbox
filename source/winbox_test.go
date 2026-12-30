@@ -134,7 +134,7 @@ func TestLauncherLimitCountsDirectTarget(t *testing.T) {
 func TestLauncherHeightFollowsResults(t *testing.T) {
 	prefs := config.Preferences{Search: config.DefaultSearch}
 	l := launcher{preferences: &prefs}
-	for rows, want := range map[int]int{0: 244, 1: 244, 3: 244, 4: 288, 8: 464} {
+	for rows, want := range map[int]int{0: 248, 1: 248, 3: 248, 4: 292, 8: 468} {
 		l.results = make([]target, rows)
 		if got := l.preferredHeight(); got != want {
 			t.Errorf("%d rows: height %d, want %d", rows, got, want)

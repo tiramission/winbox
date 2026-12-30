@@ -162,8 +162,8 @@ func setupView(window func() *mygo.Window, request setupRequest, action, configD
 }
 
 func setupHeader(action string, phase *ui.Signal[setupPhase], closeWindow func()) {
-	header := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL, design.SpaceXL), s.Align(s.Center), s.Gap(design.SpaceM))
-	header.Material(glass.Glass{Tint: s.Palette.Accent.Alpha(0.22)})
+	header := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL, design.SpaceXL), s.Align(s.Center), s.Gap(design.SpaceM),
+		s.Background(s.Palette.Accent.Alpha(0.08)))
 	header.Children(func() {
 		design.AppMark(42)
 		design.PageTitle(action + " WinBox")
@@ -200,9 +200,9 @@ func setupUninstallOptions(directory, configDirectory string, clearData *ui.Sign
 func setupPath(label, path string) {
 	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(design.SpaceXS)).Children(func() {
 		ui.Text(label).Style(s.FontSize(design.FontBody), s.FontWeight(s.Semibold))
-		pathBox := ui.Text(path).Style(s.Width(s.Fill), s.MinWidth(0), s.NoWrap(false), s.Padding(design.SpaceS),
-			s.FontSize(design.FontBody), s.Radius(design.RadiusControl)).Selectable()
-		pathBox.Material(design.ChipGlass())
+		ui.Text(path).Style(s.Width(s.Fill), s.MinWidth(0), s.NoWrap(false), s.Padding(design.SpaceS),
+			s.FontSize(design.FontBody), s.Radius(design.RadiusControl), s.Background(s.Palette.Text.Alpha(0.05)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.08))).Selectable()
 	})
 }
 
@@ -212,8 +212,8 @@ func setupResult(title, description string, partial bool) {
 		glyph, tone = icons.TriangleAlert, s.Palette.Warning
 	}
 	setupStatus(title, description, func() {
-		tile := ui.Box().Style(s.Width(34), s.Height(34), s.Radius(17), s.Align(s.Center), s.Justify(s.Center))
-		tile.Material(glass.Glass{Tint: tone.Alpha(0.34)})
+		tile := ui.Box().Style(s.Width(34), s.Height(34), s.Radius(17), s.Align(s.Center), s.Justify(s.Center),
+			s.Background(tone.Alpha(0.14)))
 		tile.Children(func() {
 			ui.Icon(glyph()).Style(s.Width(17), s.Height(17), s.TextColor(tone))
 		})
@@ -221,8 +221,10 @@ func setupResult(title, description string, partial bool) {
 }
 
 func setupStatus(title, description string, leading func()) {
-	card := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL), s.Align(s.Center), s.Gap(design.SpaceM), s.Radius(design.RadiusCard))
+	card := ui.Row().Style(s.Width(s.Fill), s.Padding(design.SpaceL), s.Align(s.Center), s.Gap(design.SpaceM), s.Radius(design.RadiusCard),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(0.06)))
 	card.Material(design.CardGlass())
+	card.Style(s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 10, Spread: 0, Color: s.Palette.Text.Alpha(0.05)}))
 	card.Children(func() {
 		ui.Box().Style(s.Width(34), s.Height(34), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(leading)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(design.SpaceXS)).Children(func() {
